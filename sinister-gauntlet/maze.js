@@ -72,9 +72,68 @@ class Maze extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
     this.cameras.main.startFollow(this.player, true, 1, 1);
     this.bars = this.add.graphics().setDepth(9);
+    this.cooldownBar = this.add.graphics().setDepth(20).setScrollFactor(0);
+    this.createGameHud();
     this.physics.world.pause();
     this.refreshHud();
     this.showHowTo();
+  }
+
+  createGameHud() {
+    const depth = 18;
+    this.hudGfx = this.add.graphics().setDepth(depth).setScrollFactor(0);
+    this.hudHealthNum = this.add.text(16, 18, "100", {
+      fontFamily: "Arial", fontSize: "18px", color: "#ffffff", fontStyle: "bold"
+    }).setDepth(depth + 1).setScrollFactor(0).setOrigin(0, 0.5);
+    this.hudGoldIcon = this.add.image(22, 44, "coin").setDepth(depth + 1).setScrollFactor(0).setOrigin(0.5);
+    this.hudGoldNum = this.add.text(36, 44, "0", {
+      fontFamily: "Arial", fontSize: "18px", color: "#ffd84a", fontStyle: "bold"
+    }).setDepth(depth + 1).setScrollFactor(0).setOrigin(0, 0.5);
+    this.hudBossCount = this.add.text(this.scale.width / 2, 12, "30", {
+      fontFamily: "Arial", fontSize: "22px", color: "#ffffff", fontStyle: "bold"
+    }).setDepth(depth + 1).setScrollFactor(0).setOrigin(0.5, 0);
+    this.hudBossLabel = this.add.text(this.scale.width / 2, 36, "Number of coins until boss spawns", {
+      fontFamily: "Arial", fontSize: "13px", color: "#cfc7d6"
+    }).setDepth(depth + 1).setScrollFactor(0).setOrigin(0.5, 0);
+    this.bossBanner = this.add.text(this.scale.width / 2, this.scale.height * 0.28, "I AM HERE", {
+      fontFamily: "Arial", fontSize: "42px", color: "#ff5353", fontStyle: "bold",
+      stroke: "#180808", strokeThickness: 6
+    }).setDepth(19).setScrollFactor(0).setOrigin(0.5).setVisible(false).setAlpha(0);
+  }
+
+  refreshGameHud() {
+    const healthY = 18;
+    const barX = 16;
+    const barW = 140;
+    const barH = 14;
+    this.hudGfx.clear();
+    this.hudGfx.fillStyle(0x18151b, 0.85).fillRect(barX, healthY - barH / 2, barW, barH);
+    this.hudGfx.fillStyle(0xca727d)
+      .fillRect(barX, healthY - barH / 2, barW * Phaser.Math.Clamp(this.health / 100, 0, 1), barH);
+    this.hudGfx.lineStyle(1, 0xffffff, 0.55).strokeRect(barX, healthY - barH / 2, barW, barH);
+    this.hudHealthNum.setText(String(this.health)).setPosition(barX + barW + 10, healthY);
+    this.hudGoldIcon.setPosition(22, 44);
+    this.hudGoldNum.setText(String(this.gold)).setPosition(36, 44);
+    const untilBoss = Math.max(0, MAZE.goal - this.altarGold);
+    this.hudBossCount.setText(String(untilBoss)).setPosition(this.scale.width / 2, 12);
+    this.hudBossLabel.setPosition(this.scale.width / 2, 36);
+    const showBossHud = this.started && !this.ended;
+    this.hudBossCount.setVisible(showBossHud);
+    this.hudBossLabel.setVisible(showBossHud && !this.kingSummoned);
+  }
+
+  showBossBanner() {
+    this.tweens.killTweensOf(this.bossBanner);
+    this.bossBanner.setPosition(this.scale.width / 2, this.scale.height * 0.28)
+      .setVisible(true)
+      .setAlpha(1);
+    this.tweens.add({
+      targets: this.bossBanner,
+      alpha: 0,
+      delay: 3000,
+      duration: 250,
+      onComplete: () => this.bossBanner.setVisible(false)
+    });
   }
 
   prepareRun() {
@@ -164,7 +223,28 @@ class Maze extends Phaser.Scene {
     if (!pointer.leftButtonDown() && pointer.button !== 0) return;
     const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     this.aim = Phaser.Math.Angle.Between(this.player.x, this.player.y, point.x, point.y);
-    this.clickAttack(point.x, point.y);
+    if (!this.started || this.ended || this.pausedGame) return;
+    const hit = this.clickAttack(point.x, point.y);
+    this.spawnClickBurst(point.x, point.y, hit);
+  }
+
+  spawnClickBurst(x, y, hit) {
+    const tint = hit ? 0xff3b3b : 0xffffff;
+    for (let i = 0; i < 12; i++) {
+      const spark = this.add.image(x, y, "spark").setTint(tint).setDepth(12).setScale(0.9);
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 18 + Math.random() * 34;
+      this.tweens.add({
+        targets: spark,
+        x: x + Math.cos(angle) * dist,
+        y: y + Math.sin(angle) * dist,
+        alpha: 0,
+        scale: 0.15,
+        duration: 200 + Math.random() * 140,
+        ease: "Quad.easeOut",
+        onComplete: () => spark.destroy()
+      });
+    }
   }
 
   showHowTo() {
@@ -177,9 +257,13 @@ class Maze extends Phaser.Scene {
   }
 
   makeTextures() {
-    if (this.textures.exists("player")) return;
     const g = this.make.graphics({ x: 0, y: 0, add: false });
-    const paint = (key, w, h, draw) => { g.clear(); draw(g); g.generateTexture(key, w, h); };
+    const paint = (key, w, h, draw) => {
+      if (this.textures.exists(key)) return;
+      g.clear();
+      draw(g);
+      g.generateTexture(key, w, h);
+    };
     this.paintActors(paint);
     this.paintProps(paint);
     this.paintKing(paint);
@@ -210,6 +294,9 @@ class Maze extends Phaser.Scene {
     paint("coin", 18, 18, g => { g.fillStyle(0xffd84a).fillRect(2, 2, 14, 14); });
     paint("arrow", 24, 8, g => {
       g.fillStyle(0xffffff).fillRect(0, 3, 19, 2).fillTriangle(24, 4, 16, 0, 16, 8);
+    });
+    paint("spark", 8, 8, g => {
+      g.fillStyle(0xffffff).fillCircle(4, 4, 4);
     });
   }
 
@@ -510,6 +597,7 @@ class Maze extends Phaser.Scene {
     king.body.setSize(48, 48);
     this.king = king;
     this.kingSummoned = true;
+    this.showBossBanner();
     this.notice("The Goblin King is awake. Left click him for 5 gold.", 5000);
     return king;
   }
@@ -738,6 +826,21 @@ class Maze extends Phaser.Scene {
     }
   }
 
+  drawCooldownBar() {
+    this.cooldownBar.clear();
+    if (!this.started || this.ended) return;
+    const width = 180;
+    const height = 12;
+    const x = this.scale.width / 2 - width / 2;
+    const y = this.scale.height - 36;
+    const remaining = Math.max(0, this.nextAttack - this.playTime);
+    const progress = remaining <= 0 ? 1 : 1 - remaining / MAZE.cooldown;
+    this.cooldownBar.fillStyle(0x18151b, 0.85).fillRect(x, y, width, height);
+    this.cooldownBar.fillStyle(progress >= 1 ? 0x6ecf7a : 0x4199ff)
+      .fillRect(x, y, width * progress, height);
+    this.cooldownBar.lineStyle(1, 0xffffff, 0.55).strokeRect(x, y, width, height);
+  }
+
   notice(text, duration = 3200) {
     mazeUi.message.textContent = text;
     this.messageUntil = this.playTime + duration;
@@ -778,7 +881,11 @@ class Maze extends Phaser.Scene {
   }
 
   update(_, delta) {
-    if (!this.started || this.ended || this.pausedGame) return;
+    if (!this.started || this.ended || this.pausedGame) {
+      this.drawCooldownBar();
+      this.refreshGameHud();
+      return;
+    }
     this.playTime += Math.min(delta, 50);
     this.movePlayer();
     this.spawnActors();
@@ -789,6 +896,8 @@ class Maze extends Phaser.Scene {
     this.expireShots();
     this.refreshIdleMessage();
     this.drawBars();
+    this.drawCooldownBar();
+    this.refreshGameHud();
     this.refreshHud();
   }
 
