@@ -1,64 +1,50 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sinister Gauntlet prototype</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 12px; background: #eee; color: #111; font: 16px Arial, sans-serif; }
-    main { max-width: 1000px; margin: auto; }
-    h1 { font-size: 22px; margin: 0; }
-    h2 { font-size: 20px; margin: 0 0 12px; }
-    p { margin: 7px 0; line-height: 1.4; }
-    button { font: inherit; cursor: pointer; padding: 4px 12px; }
-    .top { display: flex; gap: 20px; align-items: center; margin-bottom: 8px; }
-    #hud { display: flex; flex-wrap: wrap; gap: 20px; font-weight: bold; }
-    #boss { padding: 8px 0; font-weight: bold; }
-    #rivals, .controls { font-size: 14px; }
-    #game-wrap { position: relative; }
-    #game { width: 100%; aspect-ratio: 1000 / 640; background: #383838; }
-    canvas { display: block; }
-    #overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #0004; }
-    #overlay[hidden] { display: none; }
-    #panel { max-width: 450px; margin: 15px; padding: 20px; background: #eee; border: 1px solid #222; }
-    #message { min-height: 28px; padding-top: 6px; }
-  </style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#11131b">
+<title>Sinister Gauntlet · The Altar Run</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <div class="top">
-    <h1>Sinister Gauntlet (prototype)</h1>
-    <button type="button" onclick="location.reload()">Restart</button>
+<main class="cabinet">
+<header class="masthead">
+  <div class="wordmark"><span class="crest">SG</span><div><h1>SINISTER GAUNTLET</h1><span class="edition">PROTOTYPE 03 / THE ALTAR RUN</span></div></div>
+  <div class="session"><span id="clock">0:00</span><button id="sound" type="button" aria-pressed="true">Sound on</button><button id="pause" type="button">Pause <kbd>P</kbd></button><button id="restart" type="button">Restart <kbd>R</kbd></button></div>
+</header>
+<section class="dashboard" aria-label="Run status">
+  <div class="health-stat"><div class="stat-line"><span>VITALITY</span><strong id="health">100 / 100</strong></div><div class="meter"><div id="health-fill"></div></div></div>
+  <div class="gold-stat"><span class="stat-label">YOUR GOLD</span><strong id="gold">0 / 18</strong></div>
+  <div class="ritual-stat"><div class="stat-line"><span>GOBLIN OFFERINGS</span><strong id="altar">0 / 10</strong></div><div class="meter ritual"><div id="altar-fill"></div></div></div>
+  <div class="awakening"><span class="stat-label" id="phase-label">KING AWAKENS IN</span><strong id="awakening">1:50</strong></div>
+</section>
+<section id="game-wrap" aria-label="Sinister Gauntlet game">
+  <div id="game" aria-label="Dungeon maze. WASD or arrows to move; hold left click or Space to attack."></div>
+  <div class="objective"><span class="objective-dot"></span><span id="boss">Break chests. Gather 18 gold to challenge a weaker King.</span></div>
+  <div id="boss-health" hidden><div class="boss-heading"><span>THE GOBLIN KING</span><span id="boss-hp"></span></div><div class="meter"><div id="boss-fill"></div></div></div>
+  <div id="banner" hidden role="status"><span id="banner-kicker"></span><strong id="banner-title"></strong><span id="banner-copy"></span></div>
+  <div id="interact" hidden></div>
+  <div id="overlay"><div id="panel">
+    <span class="eyebrow">THE ALTAR RUN</span>
+    <h2 id="overlay-title">Loot the maze.<br>Deny the ritual.</h2>
+    <div id="overlay-copy"><p>Break chests. Bring <strong>18 gold</strong> to the central altar to challenge a weaker King.</p><p>Goblins steal treasure for their King.<br><strong>Intercept the gold carriers.</strong></p><p class="intro-hint">The King wakes at 1:50. A full ritual can wake him sooner.</p></div>
+    <div class="start-controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>HOLD CLICK</kbd> Aim &amp; attack</span><span><kbd>1 2 3</kbd> Weapons</span></div>
+    <button id="play" class="primary" type="button">Enter the maze</button>
+    <p class="panel-foot">A three-minute dungeon run · Headphones optional</p>
+  </div></div>
+  <div class="arena-foot"><span id="message" role="status">Find treasure. Watch the carriers.</span><span class="map-key">MINIMAP <i class="you-key"></i> YOU <i class="gold-key"></i> CHEST <i class="altar-key"></i> ALTAR</span></div>
+</section>
+<footer class="loadout">
+  <div class="weapon-slots" role="group" aria-label="Choose weapon">
+    <button class="weapon selected" data-weapon="0" type="button" aria-pressed="true"><kbd>1</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 23 27 4l1 8-13 14M7 19l11 10M5 29l7-7"/></svg><span><strong>Sword</strong><small>Quick sweep · free</small></span></button>
+    <button class="weapon" data-weapon="1" type="button" aria-pressed="false"><kbd>2</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m7 29 17-23M17 6c9-5 15 5 10 11l-6-2-4-9Z"/></svg><span><strong>Axe</strong><small>Wide cleave · free</small></span></button>
+    <button class="weapon" data-weapon="2" type="button" aria-pressed="false"><kbd>3</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3c24 4 24 22 0 26L8 3ZM5 16h23m-5-4 5 4-5 4"/></svg><span><strong>Gold bow</strong><small>Long range · 1 gold</small></span></button>
   </div>
-  <div id="hud">
-    <span id="health">Health: 100/100</span>
-    <span id="gold">Gold: 8</span>
-    <span id="weapon">Weapon: Sword (1)</span>
-  </div>
-  <div id="boss">Goal: collect 30 gold, then press E at the purple square.</div>
-  <div id="rivals">Enemy gold: goblins 0, skeletons 0. At 30 they summon a stronger boss.</div>
-  <p class="controls">WASD / arrows: move | Mouse: aim | Hold click / Space: attack</p>
-  <p class="controls">1: sword (straight) | 2: axe (wide) | 3: bow (1 gold/shot) | E: summon | P: pause | R: restart</p>
-  <div id="game-wrap">
-    <div id="game" aria-label="Dungeon arena game"></div>
-    <div id="overlay">
-      <div id="panel">
-        <h2 id="overlay-title">How to play</h2>
-        <div id="overlay-copy">
-          <p>1. Collect yellow gold. Break brown chests for more.</p>
-          <p>2. With 30 gold, return to the purple square in the middle. Press E.</p>
-          <p>3. Break the boss's 3 grey blocks, then hit its red center.</p>
-          <p>You are blue. Avoid monsters and red shots.</p>
-        </div>
-        <button id="play" type="button">Start</button>
-      </div>
-    </div>
-  </div>
-  <div id="message" role="status">Collect yellow gold. Break brown chests for more.</div>
-  <p class="controls">Blue: you | Yellow: gold | Brown: chest | Grey: wall / boss part | Green &amp; white: monsters | Red squares: enemy shots</p>
+  <div class="ready"><span id="weapon">SWORD READY</span><div class="meter"><div id="cooldown-fill"></div></div></div>
+  <div class="control-note"><span><kbd>E</kbd> Offer at altar</span><span><kbd>SPACE</kbd> Attack in facing direction</span></div>
+</footer>
+<div id="load-error" hidden role="alert">The game could not load. Reload this page to try again.</div>
 </main>
-<script src="vendor/phaser.min.js"></script>
-<script src="game.js"></script>
+<script src="vendor/phaser.min.js"></script><script src="game.js"></script>
 </body>
 </html>

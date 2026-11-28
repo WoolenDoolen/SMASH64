@@ -1,569 +1,1123 @@
 /* global Phaser */
 "use strict";
 
-const RULES = {
-  width: 1800, height: 1400, goal: 30, speed: 235,
+const MAZE = {
+  tile: 64, speed: 235, goblinSpeed: 115, skeletonSpeed: 82,
+  goal: 10, offer: 18, earliestKing: 60000, awakenAt: 110000,
+  goblinCap: 5, goblinInterval: 6500, goblinChestDamage: 1,
+  goblinChestCooldown: 1100, chestHp: 4, chestRespawn: 26000,
+  skeletonCap: 3, skeletonInterval: 17000, skeletonWindup: 800,
+  skeletonReload: 3100, skeletonArrowSpeed: 190, skeletonArrowDamage: 9,
+  kingHp: 40, kingDamage: 18, kingSpeed: 340, kingDash: 280,
+  kingStun: 1900, kingWindup: 950, repath: 350, invulnerable: 800,
   weapons: [
-    { name: "Sword", damage: 2, range: 108, arc: 0.48, cooldown: 290 },
-    { name: "Axe", damage: 3, range: 118, arc: 1.8, cooldown: 700 },
-    { name: "Bow", damage: 2, cooldown: 360 }
+    { name: "Sword", damage: 2, range: 103, arc: .9, cooldown: 340, color: 0x9de7e0 },
+    { name: "Axe", damage: 4, range: 113, arc: 1.85, cooldown: 800, color: 0xecc979 },
+    { name: "Gold bow", damage: 4, cooldown: 480, color: 0xecc979 }
   ]
 };
-const ui = Object.fromEntries([
-  "health", "gold", "weapon", "rivals", "boss", "message", "overlay",
-  "overlay-title", "overlay-copy", "play"
-].map(id => [id, document.getElementById(id)]));
 
-class Dungeon extends Phaser.Scene {
-  constructor() { super("Dungeon"); }
+const MAZE_ROWS = [
+  "#########################",
+  "#########################",
+  "##....####..C..####....##",
+  "##.C..##.......####..C.##",
+  "##.....#.#########.....##",
+  "#####..#.....#####..#####",
+  "##.......###.###.......##",
+  "##.#####.#.....#.#####.##",
+  "##...##........#.###...##",
+  "##.C.##.....A....###.C.##",
+  "##...##.##........##...##",
+  "####.##.##.....##.##.####",
+  "##......####.####....####",
+  "##.#########.....###...##",
+  "##....##...###...##....##",
+  "##.C..##.#.......##..C.##",
+  "##.......#..C..#.......##",
+  "#########################",
+  "#########################"
+];
+
+const mazeUi = Object.fromEntries([
+  "health", "gold", "altar", "weapon", "boss", "message", "overlay",
+  "overlay-title", "overlay-copy", "play", "health-fill", "altar-fill",
+  "clock", "awakening", "phase-label", "cooldown-fill", "boss-health",
+  "boss-hp", "boss-fill", "banner", "banner-kicker", "banner-title",
+  "banner-copy", "interact", "sound", "pause", "restart"
+].map(id => [id, document.getElementById(id)]));
+const timeLabel = ms => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+};
+const INTRO = mazeUi["overlay-copy"].innerHTML;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+class Maze extends Phaser.Scene {
+  constructor() { super("Maze"); }
 
   create() {
-    this.started = false;
-    this.ended = false;
-    this.pausedGame = false;
-    this.health = 100;
-    this.gold = 8;
-    this.enemyGold = { goblin: 0, skeleton: 0 };
-    this.weaponIndex = 0;
-    this.aim = 0;
-    this.nextAttack = 0;
-    this.invulnerableUntil = 0;
-    this.nextSpawn = 4000;
-    this.nextChest = 14000;
-    this.nextGold = 10000;
-    this.playTime = 0;
-    this.kills = 0;
-    this.boss = null;
-    this.bossParts = [];
-    this.effectUntil = 0;
-    this.messageUntil = 0;
+    this.prepareRun();
     this.makeTextures();
-    this.physics.world.setBounds(32, 32, RULES.width - 64, RULES.height - 64);
-    this.drawRoom();
-
-    this.obstacles = this.physics.add.staticGroup();
-    for (const [x, y] of [[420, 330], [1380, 330], [420, 1070], [1380, 1070], [680, 480], [1120, 920]]) {
-      const pillar = this.obstacles.create(x, y, "pillar");
-      pillar.body.setSize(64, 64);
-    }
+    this.createGroups();
+    this.buildMap();
+    this.createPlayer();
+    this.bindPhysics();
+    this.bindInput();
+    this.cameras.main.setBounds(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
+    this.cameras.main.startFollow(this.player, true, 1, 1);
+    this.bars = this.add.graphics().setDepth(9);
+    this.effects = this.add.graphics().setDepth(8);
+    this.map = this.add.graphics().setScrollFactor(0).setDepth(30);
+    this.mapTitle = this.add.text(1070, 18, "THE ALTAR MAZE", {
+      fontFamily: "monospace", fontSize: "10px", color: "#a9abb9"
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(31);
+    this.mapHint = this.add.text(1070, 136, "GOLD CARRIERS = ORANGE", {
+      fontFamily: "monospace", fontSize: "9px", color: "#c8a579"
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(31);
+    this.resizeHandler = () => { if (this.map.active) this.drawMinimap(); };
+    this.scale.on("resize", this.resizeHandler);
+    this.physics.world.pause();
+    this.refreshHud();
+    this.drawBars();
+    this.drawMinimap();
+    this.showHowTo();
+    this.events.once("shutdown", () => {
+      this.scale.off("resize", this.resizeHandler);
+      window.removeEventListener("blur", this.blurHandler);
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.input.keyboard.removeAllListeners();
+      this.input.removeAllListeners();
+    });
+  }
+  prepareRun() {
+    Object.assign(this, {
+      started: false, ended: false, pausedGame: false, health: 100, gold: 0,
+      altarGold: 0, kingSummoned: false, aim: -Math.PI / 2, nextAttack: 0,
+      weaponIndex: 0, invulnerableUntil: 0, playTime: 0, nextGoblin: 7000,
+      nextSkeleton: 22000, king: null, pendingKing: null, respawns: [],
+      messageUntil: 0, effectUntil: 0, bannerUntil: 0, kills: 0, chestsOpened: 0,
+      intercepted: 0, tutorialCarrier: false, pointerAim: false, ritualWarned: false,
+      lastAttack: null, actionCooldown: 340, warningShown: false
+    });
+    this.cols = MAZE_ROWS[0].length;
+    this.rows = MAZE_ROWS.length;
+    this.grid = MAZE_ROWS.map(row => row.padEnd(this.cols, "#").split(""));
+    this.centerTiles = [];
+    this.edgeTiles = [];
+    this.chestTiles = [];
+    this.altarCol = 0;
+    this.altarRow = 0;
+    this.physics.world.setBounds(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
+    mazeUi.banner.hidden = true;
+    mazeUi["boss-health"].hidden = true;
+    mazeUi.interact.hidden = true;
+  }
+  createGroups() {
+    this.walls = this.physics.add.staticGroup();
     this.chests = this.physics.add.staticGroup();
     this.coins = this.physics.add.staticGroup();
     this.heals = this.physics.add.staticGroup();
-    this.enemies = this.physics.add.group();
-    this.playerShots = this.physics.add.group();
+    this.goblins = this.physics.add.group();
+    this.skeletons = this.physics.add.group();
     this.enemyShots = this.physics.add.group();
-    this.parts = this.physics.add.group();
-    this.player = this.physics.add.sprite(900, 700, "player").setDepth(5);
-    this.player.setCircle(15, 5, 5).setCollideWorldBounds(true).setBounce(0.2);
-    this.playerLabel = this.add.text(900, 670, "YOU", { fontSize: "14px", color: "#ffffff" }).setOrigin(0.5).setDepth(10);
-
-    this.physics.add.collider(this.player, this.obstacles);
-    this.physics.add.collider(this.player, this.chests);
-    this.physics.add.collider(this.enemies, this.obstacles);
-    this.physics.add.collider(this.enemies, this.chests);
-    this.physics.add.collider(this.enemies, this.enemies);
-    this.physics.add.collider(this.player, this.parts, () => this.hurtPlayer(10));
-    this.physics.add.overlap(this.player, this.enemies, () => this.hurtPlayer(6));
-    this.physics.add.overlap(this.player, this.coins, (_, coin) => this.collectPlayer(coin));
-    this.physics.add.overlap(this.enemies, this.coins, (enemy, coin) => this.collectEnemy(enemy, coin));
-    this.physics.add.overlap(this.player, this.heals, (_, drop) => {
-      if (!this.started || this.ended || this.health >= 100) return;
-      this.health = Math.min(100, this.health + 18);
-      drop.destroy();
-      this.notice("Health restored +18");
-    });
-    this.physics.add.overlap(this.playerShots, this.enemies, (shot, enemy) => this.hitWithArrow(shot, enemy));
-    this.physics.add.overlap(this.playerShots, this.chests, (shot, chest) => this.hitWithArrow(shot, chest));
-    this.physics.add.overlap(this.playerShots, this.parts, (shot, part) => this.hitWithArrow(shot, part));
-    this.physics.add.collider(this.playerShots, this.obstacles, shot => shot.destroy());
-    // Arcade passes the single sprite first for a sprite/group overlap.
-    // Keep the player first explicitly so only the projectile gets destroyed.
-    this.physics.add.overlap(this.player, this.enemyShots, (_, shot) => {
-      if (!shot.active) return;
-      shot.destroy();
-      this.hurtPlayer(4, "red shot");
-    });
-    this.physics.add.collider(this.enemyShots, this.obstacles, shot => shot.destroy());
-    this.physics.add.collider(this.enemyShots, this.chests, shot => shot.destroy());
-
-    const chests = [[760, 700], [1050, 700], [900, 510], [900, 900], [260, 240],
-      [620, 230], [1180, 250], [1530, 280], [280, 750], [1500, 740],
-      [280, 1170], [620, 1150], [1160, 1170], [1530, 1170]];
-    chests.forEach(([x, y]) => this.spawnChest(x, y));
-    for (let i = 0; i < 46; i++) {
-      const point = i < 12
-        ? { x: 900 + Math.cos(i * Math.PI / 6) * 240, y: 700 + Math.sin(i * Math.PI / 6) * 240 }
-        : this.freePoint();
-      this.dropGold(point.x, point.y, 1);
+    this.playerShots = this.physics.add.group();
+    this.kings = this.physics.add.group();
+  }
+  createPlayer() {
+    const start = this.world(this.altarCol, this.altarRow + 2);
+    this.player = this.physics.add.sprite(start.x, start.y, "player").setDepth(5);
+    this.player.setCircle(13, 7, 7).setCollideWorldBounds(true).setBounce(0);
+    this.playerLabel = this.add.text(start.x, start.y - 34, "YOU", {
+      fontFamily: "monospace", fontSize: "11px", color: "#9de7e0",
+      backgroundColor: "#12171c", padding: { x: 4, y: 2 }
+    }).setOrigin(.5).setDepth(10);
+  }
+  bindPhysics() {
+    for (const actor of [this.player, this.goblins, this.skeletons]) {
+      this.physics.add.collider(actor, this.walls);
+      this.physics.add.collider(actor, this.chests);
     }
-    this.spawnEnemy("goblin", 200, 150);
-    this.spawnEnemy("skeleton", 1600, 1230);
-
+    this.physics.add.overlap(this.player, this.coins, (a, b) => this.collectPlayer(a, b));
+    this.physics.add.overlap(this.goblins, this.coins, (a, b) => this.collectGoblin(a, b));
+    this.physics.add.overlap(this.player, this.heals, (_, heal) => {
+      if (!this.started || this.ended || this.health === 100) return;
+      this.health = Math.min(100, this.health + 16);
+      this.floatText(heal.x, heal.y, "+16 HP", "#72dfd5");
+      heal.destroy();
+      this.tone(540, .1, "sine");
+    });
+    for (const group of [this.goblins, this.skeletons])
+      this.physics.add.overlap(this.player, group, () => this.hurtPlayer(6, "monster"));
+    this.physics.add.overlap(this.player, this.enemyShots, (a, b) => this.enemyArrowHit(a, b, true));
+    this.physics.add.collider(this.enemyShots, this.walls, shot => this.destroyShot(shot));
+    for (const group of [this.goblins, this.skeletons, this.chests, this.kings])
+      this.physics.add.overlap(this.playerShots, group, (a, b) => this.arrowHit(a, b));
+    this.physics.add.collider(this.playerShots, this.walls, shot => this.destroyShot(shot));
+    this.physics.add.overlap(this.kings, this.walls, (a, b) => this.kingBreakWall(a, b));
+    this.physics.add.overlap(this.player, this.kings, () => this.kingHitsPlayer());
+  }
+  bindInput() {
     this.keys = this.input.keyboard.addKeys({
       up: "W", down: "S", left: "A", right: "D", space: "SPACE",
-      one: "ONE", two: "TWO", three: "THREE", summon: "E", pause: "P", restart: "R"
+      one: "ONE", two: "TWO", three: "THREE", summon: "E"
     });
     this.cursors = this.input.keyboard.createCursorKeys();
-    this.input.keyboard.on("keydown-P", () => this.togglePause());
-    this.input.keyboard.on("keydown-R", () => this.restartRun());
+    this.input.keyboard.on("keydown-P", event => { if (!event.repeat) this.togglePause(); });
+    this.input.keyboard.on("keydown-ESC", event => { if (!event.repeat) this.togglePause(); });
+    this.input.keyboard.on("keydown-R", event => { if (!event.repeat) this.restartRun(); });
+    this.input.mouse.disableContextMenu();
     this.input.on("pointermove", pointer => {
       if (this.started && !this.pausedGame && !this.ended) {
-        const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-        this.aim = Phaser.Math.Angle.Between(this.player.x, this.player.y, point.x, point.y);
+        this.pointerAim = true;
+        this.aimAt(pointer);
       }
     });
-    this.input.on("pointerdown", pointer => {
-      const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-      this.aim = Phaser.Math.Angle.Between(this.player.x, this.player.y, point.x, point.y);
-    });
-    this.cameras.main.setBounds(0, 0, RULES.width, RULES.height);
-    this.cameras.main.startFollow(this.player, true, 1, 1);
-    this.effects = this.add.graphics().setDepth(8);
-    this.bars = this.add.graphics().setDepth(9);
-    ui.play.onclick = () => {
-      if (this.ended) this.restartRun();
-      else if (this.pausedGame) this.togglePause();
-      else this.begin();
+    this.input.on("pointerdown", pointer => this.onPointerDown(pointer));
+    mazeUi.play.onclick = () => this.onPlayClicked();
+    mazeUi.pause.onclick = () => this.togglePause();
+    mazeUi.restart.onclick = () => this.restartRun();
+    mazeUi.sound.onclick = () => {
+      this.game.registry.set("muted", !this.game.registry.get("muted"));
+      this.initAudio();
+      this.refreshHud();
     };
-    this.physics.world.pause();
-    this.refreshHud();
-    ui.overlay.hidden = false;
-    ui["overlay-title"].textContent = "How to play";
-    ui["overlay-copy"].innerHTML = this.game.registry.get("instructions") || ui["overlay-copy"].innerHTML;
-    this.game.registry.set("instructions", ui["overlay-copy"].innerHTML);
-    ui.play.textContent = "Start";
-    this.notice("Collect yellow gold. Break brown chests for more.", 100000);
+    document.querySelectorAll("[data-weapon]").forEach(button => {
+      button.onclick = () => this.selectWeapon(Number(button.dataset.weapon));
+    });
+    this.blurHandler = () => {
+      if (this.started && !this.ended && !this.pausedGame) this.togglePause();
+    };
+    this.visibilityHandler = () => { if (document.hidden) this.blurHandler(); };
+    window.addEventListener("blur", this.blurHandler);
+    document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+  onPlayClicked() {
+    if (this.ended) this.restartRun();
+    else if (this.pausedGame) this.togglePause();
+    else this.begin();
   }
 
+  onPointerDown(pointer) {
+    if (!pointer.leftButtonDown() && pointer.button !== 0) return;
+    this.pointerAim = true;
+    this.aimAt(pointer);
+    this.attack();
+  }
+  showHowTo() {
+    mazeUi.overlay.hidden = false;
+    mazeUi["overlay-title"].innerHTML = "Loot the maze.<br>Deny the ritual.";
+    mazeUi["overlay-copy"].innerHTML = INTRO;
+    mazeUi.play.textContent = "Enter the maze";
+    this.notice("Find treasure. Watch for goblins carrying gold.", 100000);
+  }
   makeTextures() {
     if (this.textures.exists("player")) return;
     const g = this.make.graphics({ x: 0, y: 0, add: false });
-    const texture = (key, w, h, draw) => { g.clear(); draw(g); g.generateTexture(key, w, h); };
-    texture("player", 40, 40, g => {
-      g.fillStyle(0x4199ff).fillRect(5, 5, 30, 30);
-      g.fillStyle(0xffffff).fillTriangle(39, 20, 25, 14, 25, 26);
-    });
-    texture("goblin", 36, 36, g => {
-      g.fillStyle(0x72c951).fillRect(4, 4, 28, 28);
-      g.fillStyle(0x222222).fillRect(10, 12, 5, 5).fillRect(21, 12, 5, 5);
-    });
-    texture("skeleton", 36, 36, g => {
-      g.fillStyle(0xeeeeee).fillRect(4, 4, 28, 28);
-      g.fillStyle(0x222222).fillRect(10, 12, 5, 5).fillRect(21, 12, 5, 5);
-    });
-    texture("chest", 44, 34, g => {
-      g.fillStyle(0xa46e38).fillRect(0, 0, 44, 34);
-      g.fillStyle(0xe2c16c).fillRect(0, 12, 44, 4).fillRect(19, 10, 6, 11);
-    });
-    texture("pillar", 64, 64, g => { g.fillStyle(0x666666).fillRect(0, 0, 64, 64); });
-    texture("coin", 18, 18, g => { g.fillStyle(0xffd84a).fillRect(2, 2, 14, 14); });
-    texture("heal", 20, 20, g => {
-      g.fillStyle(0x9affaa).fillRect(7, 1, 6, 18).fillRect(1, 7, 18, 6);
-    });
-    texture("arrow", 24, 8, g => {
-      g.fillStyle(0xffffff).fillRect(0, 3, 19, 2).fillTriangle(24, 4, 16, 0, 16, 8);
-    });
-    texture("bolt", 18, 18, g => { g.fillStyle(0xff5353).fillRect(1, 1, 16, 16); });
-    texture("core", 100, 100, g => { g.fillStyle(0xa34747).fillRect(4, 4, 92, 92); });
-    texture("armor", 48, 48, g => {
-      g.fillStyle(0xbbbbbb).fillRect(1, 1, 46, 46);
-    });
+    const paint = (key, w, h, draw) => { g.clear(); draw(g); g.generateTexture(key, w, h); };
+    this.paintActors(paint);
+    this.paintProps(paint);
+    this.paintKing(paint);
     g.destroy();
   }
 
-  drawRoom() {
-    const g = this.add.graphics();
-    g.fillStyle(0x383838).fillRect(0, 0, RULES.width, RULES.height);
-    g.lineStyle(28, 0x777777).strokeRect(16, 16, RULES.width - 32, RULES.height - 32);
-    g.fillStyle(0x785797).fillRect(835, 635, 130, 130);
-    this.add.text(900, 785, "SUMMON BOSS\nE (30 gold)", { fontSize: "16px", color: "#ffffff", align: "center" }).setOrigin(0.5);
-    for (const [x, y] of [[900, 60], [1740, 700], [900, 1340], [60, 700]]) {
-      g.fillStyle(0x222222).fillRect(x - 28, y - 28, 56, 56);
+  paintActors(paint) {
+    paint("player", 40, 40, g => {
+      g.fillStyle(0x080d16,.5).fillEllipse(20,34,32,10);
+      g.fillStyle(0x3c6b7c).fillRect(10,15,20,18);
+      g.fillStyle(0x72dfd5).fillRect(8,18,9,13).fillRect(15,11,16,16);
+      g.fillStyle(0xc6e7df).fillRect(13,7,15,12);
+      g.fillStyle(0x263c51).fillRect(11,4,19,7).fillRect(9,8,6,12);
+      g.fillStyle(0x0e2236).fillRect(24,12,4,4);
+      g.fillStyle(0xecc979).fillRect(11,26,18,3);
+      g.fillStyle(0x15222d).fillRect(13,32,6,6).fillRect(24,32,6,6);
+      g.fillStyle(0xe5f4e9).fillRect(6,20,3,9);
+    });
+    paint("goblin", 36, 36, g => {
+      g.fillStyle(0x080d16,.5).fillEllipse(18,31,29,9);
+      g.fillStyle(0x34583e).fillRect(8,17,20,14);
+      g.fillStyle(0x82b85b).fillRect(7,6,22,17).fillTriangle(7,7,1,3,6,17).fillTriangle(29,7,35,3,30,17);
+      g.fillStyle(0x182820).fillRect(10,11,5,4).fillRect(22,11,5,4);
+      g.fillStyle(0xffd280).fillRect(11,12,3,2).fillRect(23,12,3,2);
+      g.fillStyle(0xb3d18d).fillRect(13,20,11,3);
+      g.fillStyle(0x897259).fillRect(8,25,20,4);
+      g.fillStyle(0x26362c).fillRect(7,30,7,5).fillRect(23,30,7,5);
+    });
+    paint("skeleton", 36, 36, g => {
+      g.fillStyle(0x080d16,.5).fillEllipse(18,31,29,9);
+      g.fillStyle(0x6a526c).fillTriangle(18,7,3,33,32,33);
+      g.fillStyle(0xd4d1bf).fillRoundedRect(8,4,21,19,4);
+      g.fillStyle(0x2b2635).fillRect(11,10,5,5).fillRect(22,10,5,5).fillRect(17,17,4,4);
+      g.fillStyle(0xd4d1bf).fillRect(15,24,6,10).fillRect(10,26,16,3);
+      g.lineStyle(2,0xc69e72).strokeCircle(30,24,7);
+    });
+  }
+  paintProps(paint) {
+    paint("chest", 44, 34, g => {
+      g.fillStyle(0x0e111a,.6).fillEllipse(22,29,43,10);
+      g.fillStyle(0x5f4033).fillRect(2,6,40,24);
+      g.fillStyle(0xa87744).fillRect(4,4,36,14);
+      g.fillStyle(0xd2ad62).fillRect(3,4,4,26).fillRect(37,4,4,26).fillRect(2,16,40,3);
+      g.fillStyle(0xffdc88).fillRect(18,14,8,10);
+      g.fillStyle(0x503f37).fillRect(21,17,3,4);
+    });
+    paint("pillar", 64, 64, g => {
+      g.fillStyle(0x131722).fillRect(0,0,64,64);
+      g.fillStyle(0x303747).fillRect(1,1,62,53);
+      g.fillStyle(0x3c4353).fillRect(2,2,60,5);
+      g.fillStyle(0x262d3a).fillRect(1,34,62,20);
+      g.lineStyle(2,0x1c2230).lineBetween(1,26,63,26).lineBetween(32,2,32,26).lineBetween(15,27,15,53);
+      g.fillStyle(0x445044,.5).fillRect(4,44,10,4).fillRect(7,48,14,3);
+      g.fillStyle(0x080c15,.3).fillRect(0,55,64,9);
+    });
+    paint("coin", 18, 18, g => {
+      g.fillStyle(0x4b3b29).fillCircle(9,10,8);
+      g.fillStyle(0xecc979).fillCircle(9,8,7);
+      g.fillStyle(0xffe9a9).fillRect(7,3,3,9);
+      g.lineStyle(1,0xa77d3d).strokeCircle(9,8,5);
+    });
+    paint("heal", 20, 24, g => {
+      g.fillStyle(0xb5d2c8).fillRect(7,1,6,5);
+      g.fillStyle(0x4d9c8e).fillRoundedRect(3,7,14,16,4);
+      g.fillStyle(0x9df4c6).fillRect(8,10,4,11).fillRect(5,13,10,4);
+    });
+    paint("arrow", 28, 10, g => {
+      g.lineStyle(2,0xf7dca1).lineBetween(1,5,23,5);
+      g.fillStyle(0xffefce).fillTriangle(28,5,20,0,20,10);
+      g.lineStyle(2,0xa7d6cd).lineBetween(2,1,7,5).lineBetween(2,9,7,5);
+    });
+  }
+  paintKing(paint) {
+    paint("king", 80, 88, g => {
+      g.fillStyle(0x090b12,.6).fillEllipse(40,77,76,19);
+      g.fillStyle(0x65405c).fillTriangle(40,22,2,80,77,80);
+      g.fillStyle(0x3c8052).fillRect(13,32,54,41);
+      g.fillStyle(0x82b85b).fillRect(20,17,42,30);
+      g.fillStyle(0xecc979).fillRect(17,11,47,8).fillTriangle(17,13,14,0,32,13).fillTriangle(33,13,40,0,47,13).fillTriangle(49,13,67,0,63,13);
+      g.fillStyle(0x13291f).fillRect(25,28,10,6).fillRect(48,28,10,6);
+      g.fillStyle(0xff996e).fillRect(28,29,5,3).fillRect(50,29,5,3);
+      g.fillStyle(0xefe2af).fillTriangle(26,40,30,50,33,40).fillTriangle(49,40,52,50,56,40);
+      g.fillStyle(0xecc979).fillRect(13,61,54,7);
+      g.fillStyle(0x233a2e).fillRect(16,74,16,9).fillRect(51,74,16,9);
+      g.fillStyle(0x7d8992).fillRect(5,38,10,23).fillRect(65,38,10,23);
+    });
+  }
+  buildMap() {
+    const floor = this.add.graphics().setDepth(0);
+    floor.fillStyle(0x1c222d).fillRect(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
+    for (let row = 0; row < this.rows; row++) {
+      for (let col = 0; col < this.cols; col++) {
+        if (this.grid[row][col] !== "#") {
+          const shade = (col * 7 + row * 11) % 3;
+          floor.fillStyle([0x202734,0x222935,0x252c37][shade])
+            .fillRect(col*64+1, row*64+1, 62, 62);
+          floor.lineStyle(1,0x2c3340,.6).lineBetween(col*64+4,row*64+32,col*64+60,row*64+32);
+          if ((col+row)%7===0) {
+            floor.fillStyle(0x4c5260,.35).fillRect(col*64+11,row*64+14,6,2).fillRect(col*64+43,row*64+47,4,3);
+          }
+        }
+        this.placeCell(col, row, floor);
+      }
+    }
+    // Two approachable chests teach the loop before the outer maze.
+    for (const [col,row] of [[10,8],[14,10]]) {
+      if (this.grid[row][col] !== "#" && !this.chestAt(col,row)) this.spawnChest(col,row);
+    }
+    for (const [col,row] of [[3,3],[20,3],[3,15],[20,15]]) {
+      const p=this.world(col,row);
+      floor.fillStyle(0xecc979,.035).fillCircle(p.x,p.y,110);
+    }
+    this.collectCenterTiles();
+  }
+  placeCell(col, row, floor) {
+    const cell = this.grid[row][col];
+    if (cell === "#") {
+      this.placeWall(col, row);
+      return;
+    }
+    if (this.isEdgeTile(col, row)) this.edgeTiles.push({ col, row });
+    if (cell === "A") this.placeAltar(col, row, floor);
+    if (cell === "C") this.spawnChest(col, row);
+  }
+
+  placeWall(col, row) {
+    const spot = this.world(col, row);
+    const wall = this.walls.create(spot.x, spot.y, "pillar");
+    wall.kind = "wall";
+    wall.col = col;
+    wall.row = row;
+    wall.body.setSize(MAZE.tile, MAZE.tile);
+    wall.refreshBody();
+  }
+
+  isEdgeTile(col, row) {
+    return col <= 2 || row <= 2 || col >= this.cols - 3 || row >= this.rows - 3;
+  }
+
+  placeAltar(col, row, floor) {
+    const spot = this.world(col, row);
+    this.altarCol = col; this.altarRow = row;
+    floor.fillStyle(0xb080d5,.06).fillCircle(spot.x,spot.y,130);
+    floor.lineStyle(2,0x715286).strokeCircle(spot.x,spot.y,53);
+    floor.lineStyle(1,0x604b76).strokeCircle(spot.x,spot.y,64);
+    floor.fillStyle(0x493657).fillRect(spot.x-24,spot.y-24,48,48);
+    floor.lineStyle(2,0xad83cf).strokeRect(spot.x-24,spot.y-24,48,48);
+    floor.fillStyle(0xb996da).fillTriangle(spot.x,spot.y-17,spot.x-12,spot.y+9,spot.x+12,spot.y+9);
+    this.altarLabel = this.add.text(spot.x, spot.y + 76, "THE ALTAR", {
+      fontFamily:"monospace",fontSize:"11px",color:"#bb9ad5",letterSpacing:2
+    }).setOrigin(.5).setDepth(2);
+  }
+  collectCenterTiles() {
+    for (let row = 0; row < this.rows; row++) {
+      for (let col = 0; col < this.cols; col++) {
+        if (this.grid[row][col] === "#") continue;
+        const nearAltar = Math.max(Math.abs(col - this.altarCol), Math.abs(row - this.altarRow)) <= 2;
+        if (nearAltar) this.centerTiles.push({ col, row });
+      }
     }
   }
 
-  begin() {
-    this.started = true;
-    ui.overlay.hidden = true;
-    this.physics.world.resume();
-    this.notice("Collect 30 gold. Then go to the purple square in the middle and press E.", 7000);
-    document.querySelector("canvas").focus();
+  world(col, row) {
+    return { x: (col + 0.5) * MAZE.tile, y: (row + 0.5) * MAZE.tile };
   }
 
-  restartRun() {
-    // Rebuild all groups, colliders and input listeners through Phaser's scene lifecycle.
-    this.scene.restart();
+  tileOf(x, y) {
+    return {
+      col: Phaser.Math.Clamp(Math.floor(x / MAZE.tile), 0, this.cols - 1),
+      row: Phaser.Math.Clamp(Math.floor(y / MAZE.tile), 0, this.rows - 1)
+    };
   }
+
+  wallAt(col, row) {
+    return this.walls.getChildren().find(wall => wall.active && wall.col === col && wall.row === row) || null;
+  }
+
+  chestAt(col, row) {
+    return this.chests.getChildren().find(chest => chest.active && chest.col === col && chest.row === row) || null;
+  }
+
+  begin() {
+    if (this.started || this.ended) return;
+    this.started = true;
+    mazeUi.overlay.hidden = true;
+    this.physics.world.resume();
+    this.initAudio();
+    this.notice("Hold click to swing toward your cursor. Start with the nearby chests.", 7000);
+    document.querySelector("canvas").setAttribute("tabindex", "0");
+    document.querySelector("canvas").focus();
+    this.input.keyboard.resetKeys();
+  }
+  restartRun() { this.scene.restart(); }
 
   togglePause() {
     if (!this.started || this.ended) return;
     this.pausedGame = !this.pausedGame;
+    this.player.setVelocity(0);
+    this.input.activePointer.isDown = false;
+    this.input.keyboard.resetKeys();
     if (this.pausedGame) {
       this.physics.world.pause();
-      this.showOverlay("Paused", "Resume when you're ready. P also resumes the game.", "Resume");
+      this.showOverlay("Take a breath.", "The maze is paused. P or Escape also resumes your run.", "Resume run");
     } else {
       this.physics.world.resume();
-      ui.overlay.hidden = true;
-      this.input.keyboard.resetKeys();
+      mazeUi.overlay.hidden = true;
+      document.querySelector("canvas").focus();
     }
+    mazeUi.pause.textContent = this.pausedGame ? "Resume (P)" : "Pause (P)";
+  }
+  aimAt(pointer) {
+    const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    this.aim = Phaser.Math.Angle.Between(this.player.x, this.player.y, point.x, point.y);
   }
 
-  freePoint() {
-    // Avoid placing loot in a pillar, chest, wall or the starting position.
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const point = { x: Phaser.Math.Between(110, 1690), y: Phaser.Math.Between(110, 1290) };
-      const blocked = [...this.obstacles.getChildren(), ...this.chests.getChildren()]
-        .some(body => Phaser.Math.Distance.Between(point.x, point.y, body.x, body.y) < 65);
-      if (!blocked && Phaser.Math.Distance.Between(point.x, point.y, 900, 700) > 100) return point;
-    }
-    return { x: 900, y: 1050 };
-  }
-
-  spawnChest(x, y) {
-    const chest = this.chests.create(x, y, "chest");
-    chest.kind = "chest";
-    chest.hp = 3;
+  spawnChest(col, row) {
+    const spot = this.world(col,row);
+    const chest = this.chests.create(spot.x,spot.y,"chest").setDepth(2);
+    Object.assign(chest,{kind:"chest",col,row,hp:MAZE.chestHp,maxHp:MAZE.chestHp});
+    chest.body.setSize(40,28); chest.refreshBody();
+    if (!this.chestTiles.some(t=>t.col===col&&t.row===row)) this.chestTiles.push({col,row});
     return chest;
   }
-
   dropGold(x, y, amount) {
-    for (let i = 0; i < amount; i++) {
-      const angle = amount === 1 ? 0 : i * Math.PI * 2 / amount;
-      const radius = amount === 1 ? 0 : 22;
-      this.coins.create(Phaser.Math.Clamp(x + Math.cos(angle) * radius, 50, 1750),
-        Phaser.Math.Clamp(y + Math.sin(angle) * radius, 50, 1350), "coin").setDepth(1);
+    for (let i=0;i<amount;i++) {
+      const a=i*Math.PI*2/amount, r=amount===1?0:15;
+      const px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;
+      const tile=this.tileOf(px,py);
+      const safe=this.grid[tile.row][tile.col]!=="#";
+      this.coins.create(safe?px:x,safe?py:y,"coin").setDepth(2);
     }
   }
-
-  spawnEnemy(type, x, y) {
-    if (x === undefined) {
-      const doors = [[900, 65], [1735, 700], [900, 1335], [65, 700]];
-      [x, y] = Phaser.Utils.Array.GetRandom(doors);
-      x += Phaser.Math.Between(-20, 20);
-      y += Phaser.Math.Between(-20, 20);
+  damageChest(chest, amount) {
+    if (!chest || !chest.active) return;
+    chest.hp-=amount;
+    this.hitFeedback(chest,amount);
+    if(chest.hp<=0) this.destroyChest(chest);
+  }
+  destroyChest(chest) {
+    if (!chest || !chest.active) return;
+    const {x,y,col,row}=chest;
+    chest.destroy();
+    this.dropGold(x,y,4);
+    this.chestsOpened++;
+    if(this.chestsOpened%3===0) this.heals.create(x,y,"heal").setDepth(3);
+    this.respawns.push({col,row,at:this.playTime+MAZE.chestRespawn});
+    this.tone(160,.08,"triangle");
+  }
+  spawnGoblin(x, y) {
+    if(x===undefined) {
+      const tiles=this.edgeTiles.filter(t=>{
+        const p=this.world(t.col,t.row);
+        return Phaser.Math.Distance.Between(p.x,p.y,this.player.x,this.player.y)>300;
+      });
+      const tile=Phaser.Utils.Array.GetRandom(tiles.length?tiles:this.edgeTiles);
+      ({x,y}=this.world(tile.col,tile.row));
     }
-    const enemy = this.enemies.create(x, y, type).setDepth(3);
-    enemy.kind = "enemy";
-    enemy.faction = type;
-    enemy.hp = type === "goblin" ? 4 : 3;
-    enemy.maxHp = enemy.hp;
-    enemy.carried = 0;
-    enemy.nextShot = this.playTime + 2600;
-    enemy.setCircle(13, 5, 5).setCollideWorldBounds(true).setBounce(0.3);
-    return enemy;
+    const goblin=this.goblins.create(x,y,"goblin").setDepth(4);
+    Object.assign(goblin,{kind:"goblin",hp:4,maxHp:4,carried:0,nextRepath:0,step:null,nextChestHit:0,stunnedUntil:0});
+    goblin.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
+    goblin.marker=this.add.text(x,y-27,"● TO ALTAR",{
+      fontFamily:"monospace",fontSize:"10px",color:"#ffcc7e",backgroundColor:"#32271fe8",padding:{x:3,y:2}
+    }).setOrigin(.5).setDepth(10).setVisible(false);
+    goblin.on("destroy",()=>{if(goblin.marker&&goblin.marker.active)goblin.marker.destroy();});
+    return goblin;
   }
-
-  collectPlayer(coin) {
-    if (!this.started || this.ended || !coin.active) return;
-    coin.destroy();
-    this.gold++;
-    if (this.gold === RULES.goal && !this.boss) this.notice("Enough gold! Go back to the purple square in the middle and press E.", 7000);
+  spawnSkeleton(x, y) {
+    if(x===undefined) {
+      const tile=Phaser.Utils.Array.GetRandom(this.edgeTiles);
+      ({x,y}=this.world(tile.col,tile.row));
+    }
+    const skeleton=this.skeletons.create(x,y,"skeleton").setDepth(4);
+    Object.assign(skeleton,{kind:"skeleton",hp:4,maxHp:4,nextRepath:0,step:null,
+      nextShot:this.playTime+MAZE.skeletonWindup+1600,stunnedUntil:0});
+    skeleton.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
+    return skeleton;
   }
-
-  collectEnemy(enemy, coin) {
-    if (!this.started || this.ended || !coin.active || !enemy.active) return;
-    coin.destroy();
-    enemy.carried++;
-    this.enemyGold[enemy.faction]++;
-    if (!this.boss && this.enemyGold[enemy.faction] >= RULES.goal) this.summonBoss(true, enemy.faction);
+  collectPlayer(a, b) {
+    const coin=a.texture&&a.texture.key==="coin"?a:b;
+    if(!this.started||this.ended||this.pausedGame||!coin.active)return;
+    coin.destroy();this.gold++;
+    this.tone(640+(this.gold%4)*90,.035,"sine");
+    if(this.gold===MAZE.offer&&!this.kingSummoned)
+      this.notice("18 gold! Return to the purple altar. E challenges a weaker King.",6000);
   }
-
+  collectGoblin(a, b) {
+    const goblin=a.kind==="goblin"?a:b,coin=goblin===a?b:a;
+    if(!this.started||this.ended||this.pausedGame||!coin.active||!goblin.active||goblin.carried)return;
+    coin.destroy();goblin.carried=1;goblin.step=null;
+    goblin.marker.setVisible(true);
+    if(!this.tutorialCarrier) {
+      this.tutorialCarrier=true;
+      this.notice("That goblin is carrying gold to the altar. Intercept it to recover the coin.",6500);
+    }
+  }
+  selectWeapon(index) {
+    if(index<0||index>2)return;
+    this.weaponIndex=index;
+    this.refreshHud();
+    // Switching never clears the previous weapon's recovery.
+  }
   attack() {
-    if (!this.started || this.ended || this.pausedGame || this.playTime < this.nextAttack) return false;
-    const weapon = RULES.weapons[this.weaponIndex];
-    this.nextAttack = this.playTime + weapon.cooldown;
-    if (this.weaponIndex === 2) {
-      if (this.gold <= 0) { this.notice("No gold for arrows. Use 1 (sword) or 2 (axe)."); return false; }
+    if(!this.canAct())return false;
+    const w=MAZE.weapons[this.weaponIndex];
+    if(this.weaponIndex===2&&this.gold<1) {
+      if(this.playTime>=(this.emptyNotice||0)){
+        this.notice("No gold for the bow. Switch to sword (1) or axe (2).");
+        this.emptyNotice=this.playTime+1800;
+      }
+      return false;
+    }
+    this.nextAttack=this.playTime+w.cooldown;
+    this.actionCooldown=w.cooldown;
+    this.lastAttack={x:this.player.x,y:this.player.y,aim:this.aim,index:this.weaponIndex};
+    this.effectUntil=this.playTime+160;
+    this.tone(this.weaponIndex===1?110:240,.065,"triangle");
+    if(this.weaponIndex===2) {
       this.gold--;
-      const shot = this.playerShots.create(this.player.x + Math.cos(this.aim) * 28,
-        this.player.y + Math.sin(this.aim) * 28, "arrow").setRotation(this.aim).setDepth(6);
-      shot.damage = weapon.damage;
-      shot.expires = this.playTime + 1500;
-      shot.body.setSize(18, 8);
-      this.physics.velocityFromRotation(this.aim, 650, shot.body.velocity);
+      const shot=this.playerShots.create(this.player.x+Math.cos(this.aim)*24,
+        this.player.y+Math.sin(this.aim)*24,"arrow").setDepth(7).setRotation(this.aim);
+      shot.kind="player-arrow";shot.damage=w.damage;shot.expires=this.playTime+1700;
+      shot.body.setSize(22,12);
+      this.physics.velocityFromRotation(this.aim,600,shot.body.velocity);
       return true;
     }
-    this.effects.clear();
-    this.effects.lineStyle(this.weaponIndex === 0 ? 9 : 14, this.weaponIndex === 0 ? 0xcddcea : 0xe0b576, 0.85);
-    if (this.weaponIndex === 0) {
-      this.effects.lineBetween(this.player.x + Math.cos(this.aim) * 22, this.player.y + Math.sin(this.aim) * 22,
-        this.player.x + Math.cos(this.aim) * weapon.range, this.player.y + Math.sin(this.aim) * weapon.range);
-    } else {
-      this.effects.beginPath();
-      this.effects.arc(this.player.x, this.player.y, 88, this.aim - weapon.arc, this.aim + weapon.arc);
-      this.effects.strokePath();
-    }
-    this.effectUntil = this.playTime + 120;
-    for (const target of [...this.enemies.getChildren(), ...this.chests.getChildren(), ...this.parts.getChildren()]) {
-      if (!target.active) continue;
-      const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, target.x, target.y);
-      const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, target.x, target.y);
-      const padding = target.kind === "core" ? 24 : 12;
-      if (distance <= weapon.range + padding && Math.abs(Phaser.Math.Angle.Wrap(angle - this.aim)) <= weapon.arc) {
-        this.damageTarget(target, weapon.damage);
-      }
+    for(const target of [...this.chests.getChildren(),...this.goblins.getChildren(),
+      ...this.skeletons.getChildren(),...this.kings.getChildren()]) {
+      if(!target.active)continue;
+      const distance=Phaser.Math.Distance.Between(this.player.x,this.player.y,target.x,target.y);
+      const angle=Phaser.Math.Angle.Between(this.player.x,this.player.y,target.x,target.y);
+      if(distance<=w.range+(target.kind==="king"?23:12)
+        &&Math.abs(Phaser.Math.Angle.Wrap(angle-this.aim))<=w.arc
+        &&this.lineClear(this.player.x,this.player.y,target.x,target.y)) this.damageTarget(target,w.damage);
     }
     return true;
   }
-
-  hitWithArrow(shot, target) {
-    if (!shot.active || !target.active) return;
-    const damage = shot.damage;
-    shot.destroy();
-    this.damageTarget(target, damage);
+  canAct() {
+    return this.started && !this.ended && !this.pausedGame && this.playTime >= this.nextAttack;
   }
 
   damageTarget(target, amount) {
-    if (!target.active || this.ended) return;
-    if (target.kind === "core" && this.bossParts.some(part => part.active)) {
-      if (this.playTime >= (this.shieldNotice || 0)) {
-        this.notice("The red center is protected. Break the 3 grey blocks first.");
-        this.shieldNotice = this.playTime + 1800;
-      }
+    if(!target.active||this.ended)return;
+    if(target.kind==="chest")this.damageChest(target,amount);
+    else if(target.kind==="king")this.damageKing(target,amount);
+    else this.damageMonster(target,amount);
+  }
+  destroyShot(shot) {
+    if (shot.active) shot.destroy();
+  }
+
+  enemyArrowHit(a, b, hurtsPlayer) {
+    const shot = a.kind === "enemy-arrow" ? a : b;
+    if (!shot.active) return;
+    this.destroyShot(shot);
+    if (hurtsPlayer) this.hurtPlayer(MAZE.skeletonArrowDamage, "skeleton arrow");
+  }
+
+  damageMonster(target, amount) {
+    if(!target.active||this.ended)return;
+    target.hp-=amount;
+    this.hitFeedback(target,amount);
+    if(target.hp>0) {
+      target.stunnedUntil=this.playTime+140;target.step=null;
+      const a=Phaser.Math.Angle.Between(this.player.x,this.player.y,target.x,target.y);
+      this.physics.velocityFromRotation(a,150,target.body.velocity);
       return;
     }
-    target.hp -= amount;
-    target.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
-    this.time.delayedCall(90, () => { if (target.active) target.clearTint(); });
-    if (target.hp > 0) return;
-    const { x, y, kind } = target;
-    if (kind === "chest") {
-      target.destroy();
-      this.dropGold(x, y, 5);
-      if (Phaser.Math.Between(0, 3) === 0) this.heals.create(x, y, "heal");
-    } else if (kind === "enemy") {
-      this.enemyGold[target.faction] = Math.max(0, this.enemyGold[target.faction] - target.carried);
-      this.dropGold(x, y, 2 + target.carried);
-      target.destroy();
-      this.kills++;
-      this.health = Math.min(100, this.health + 2);
-    } else if (kind === "armor") {
-      target.destroy();
-      const remaining = this.bossParts.filter(part => part.active).length;
-      this.dropGold(x, y, 5);
-      this.notice(remaining ? `Grey block broken. ${remaining} left.` : "All grey blocks broken. Hit the red center now!", 5000);
-    } else if (kind === "core") {
-      target.destroy();
-      this.finish(true);
+    if(target.kind==="goblin"&&target.carried) {
+      this.dropGold(target.x,target.y,target.carried);this.intercepted++;
+      this.floatText(target.x,target.y-12,"RECOVERED", "#ecc979");
     }
+    this.kills++;
+    target.destroy();
   }
-
+  damageKing(king, amount) {
+    if(!king.active||this.ended)return;
+    king.hp-=amount;this.hitFeedback(king,amount);
+    if(king.hp<=0){king.destroy();this.king=null;this.finish(true);}
+  }
   hurtPlayer(amount, source = "monster") {
-    if (!this.started || this.ended || this.pausedGame || this.playTime < this.invulnerableUntil) return;
-    this.health = Math.max(0, this.health - amount);
-    this.invulnerableUntil = this.playTime + 1000;
-    this.player.setTint(0xe48484).setTintMode(Phaser.TintModes.FILL);
-    this.notice(`Hit by ${source}: -${amount} health.`, 1800);
-    if (this.health <= 0) this.finish(false);
+    if(!this.started||this.ended||this.pausedGame||this.playTime<this.invulnerableUntil)return false;
+    this.health=Math.max(0,this.health-amount);
+    this.invulnerableUntil=this.playTime+MAZE.invulnerable;
+    this.player.setTint(0xff7c86);
+    this.floatText(this.player.x,this.player.y-25,"-"+amount+" HP","#ff939b");
+    if(!reducedMotion)this.cameras.main.shake(110,.004);
+    this.tone(78,.12,"sawtooth");
+    this.notice("Hit by "+source+". Keep moving; green potions restore health.",2200);
+    this.refreshHud();
+    if(this.health<=0)this.finish(false);
+    return true;
+  }
+  summonKing(reason = "time") {
+    if(this.king&&this.king.active)return this.king;
+    const spot=this.world(this.altarCol,this.altarRow);
+    const king=this.kings.create(spot.x,spot.y,"king").setDepth(6);
+    const hp=reason==="offering"?28:reason==="ritual"?52:MAZE.kingHp;
+    Object.assign(king,{kind:"king",hp,maxHp:hp,state:"recover",
+      stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y,
+      reason,stunUntil:0,dashUntil:0});
+    king.setCollideWorldBounds(true).setBounce(0);
+    king.body.setSize(52,58).setOffset(14,27);
+    this.king=king;this.kingSummoned=true;this.pendingKing=null;
+    this.banner("THE KING HAS RISEN",reason==="offering"?"Your offering weakened him. Dodge the charge, then strike.":"Dodge the charge. Strike while he recovers.",1600,"BOSS ENCOUNTER");
+    this.notice("The King locks his charge direction. Step aside, then attack during recovery.",6500);
+    this.tone(65,.35,"sawtooth");
+    return king;
+  }
+  kingHitsPlayer() {
+    if(!this.king||!this.king.active)return;
+    this.hurtPlayer(this.king.charging?MAZE.kingDamage:8,"Goblin King");
+    if(this.king.charging)this.recoverKing(this.king);
+  }
+  kingBreakWall(a, b) {
+    const wall=a.kind==="wall"?a:b,king=a.kind==="king"?a:b;
+    if(!king||!king.charging||!wall.active)return;
+    // Keep the outer boundary intact; interior walls become new routes.
+    if(wall.col<2||wall.row<2||wall.col>=this.cols-2||wall.row>=this.rows-2)return;
+    this.grid[wall.row][wall.col]=".";
+    this.floatText(wall.x,wall.y,"CRASH","#b4b7c8");
+    wall.destroy();
+    if(!reducedMotion)this.cameras.main.shake(70,.002);
+  }
+  nextStep(fromCol, fromRow, toCol, toRow) {
+    if (fromCol === toCol && fromRow === toRow) return null;
+    const key = (col, row) => row * this.cols + col;
+    const previous = new Map();
+    const seen = new Set([key(fromCol, fromRow)]);
+    const queue = [[fromCol, fromRow]];
+    while (queue.length) {
+      const [col, row] = queue.shift();
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nextCol = col + dc;
+        const nextRow = row + dr;
+        if (nextCol < 0 || nextRow < 0 || nextCol >= this.cols || nextRow >= this.rows) continue;
+        const id = key(nextCol, nextRow);
+        if (seen.has(id) || this.grid[nextRow][nextCol] === "#") continue;
+        previous.set(id, [col, row]);
+        if (nextCol === toCol && nextRow === toRow) {
+          return this.firstStep(previous, fromCol, fromRow, nextCol, nextRow);
+        }
+        seen.add(id);
+        queue.push([nextCol, nextRow]);
+      }
+    }
+    return null;
   }
 
-  trySummon() {
-    if (this.boss) { this.notice("The boss is here. Break the grey blocks, then the red center."); return false; }
-    if (this.gold < RULES.goal) { this.notice("You need 30 gold to summon the boss."); return false; }
-    if (Phaser.Math.Distance.Between(this.player.x, this.player.y, 900, 700) > 100) {
-      this.notice("Go back to the purple square in the middle of the room, then press E.");
-      return false;
+  firstStep(previous, fromCol, fromRow, goalCol, goalRow) {
+    const key = (col, row) => row * this.cols + col;
+    let step = [goalCol, goalRow];
+    let parent = previous.get(key(goalCol, goalRow));
+    while (parent && (parent[0] !== fromCol || parent[1] !== fromRow)) {
+      step = parent;
+      parent = previous.get(key(parent[0], parent[1]));
     }
-    this.gold -= RULES.goal;
-    this.summonBoss(false, this.enemyGold.skeleton > this.enemyGold.goblin ? "skeleton" : "goblin");
+    return { col: step[0], row: step[1] };
+  }
+
+  steer(actor, goalCol, goalRow, speed) {
+    const here=this.tileOf(actor.x,actor.y);
+    if(actor.step) {
+      const p=this.world(actor.step.col,actor.step.row);
+      if(Phaser.Math.Distance.Between(actor.x,actor.y,p.x,p.y)<5) {
+        actor.body.reset(p.x,p.y);actor.step=null;
+      }
+    }
+    if(!actor.step) {
+      const center=this.world(here.col,here.row);
+      actor.step=Phaser.Math.Distance.Between(actor.x,actor.y,center.x,center.y)>7
+        ? here : this.nextStep(here.col,here.row,goalCol,goalRow);
+    }
+    if(!actor.step){actor.setVelocity(0);return;}
+    const p=this.world(actor.step.col,actor.step.row);
+    const dx=p.x-actor.x,dy=p.y-actor.y;
+    if(Math.abs(dx)>Math.abs(dy))actor.setVelocity(Math.sign(dx)*speed,0);
+    else actor.setVelocity(0,Math.sign(dy)*speed);
+    actor.setFlipX(actor.body.velocity.x<0);
+  }
+  nearestIn(actor, sprites) {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const sprite of sprites) {
+      if (!sprite.active) continue;
+      const distance = Phaser.Math.Distance.Between(actor.x, actor.y, sprite.x, sprite.y);
+      if (distance < bestDistance) {
+        best = sprite;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  nearestChest(actor) {
+    return this.nearestIn(actor, this.chests.getChildren());
+  }
+
+  nearestCoin(actor) {
+    return this.nearestIn(actor, this.coins.getChildren());
+  }
+
+  chestInReach(goblin) {
+    const chest = this.nearestChest(goblin);
+    if (!chest) return null;
+    const distance = Phaser.Math.Distance.Between(goblin.x, goblin.y, chest.x, chest.y);
+    return distance < 40 ? chest : null;
+  }
+
+  strikeChest(goblin) {
+    const chest = this.chestInReach(goblin);
+    if (!chest || this.playTime < goblin.nextChestHit) return false;
+    this.damageChest(chest, MAZE.goblinChestDamage);
+    goblin.nextChestHit = this.playTime + MAZE.goblinChestCooldown;
+    goblin.setVelocity(0);
     return true;
   }
 
-  summonBoss(empowered, faction) {
-    if (this.boss) return;
-    // Spawn away from the player; each piece has its own Arcade body and health.
-    const x = this.player.x < 900 ? 1250 : 550;
-    const y = this.player.y < 700 ? 1000 : 400;
-    const core = this.parts.create(x, y, "core").setDepth(4).setImmovable(true);
-    core.kind = "core";
-    core.hp = empowered ? 28 : 20;
-    core.maxHp = core.hp;
-    core.body.setCircle(44, 6, 6);
-    core.body.moves = false;
-    this.boss = { core, faction, empowered, nextAction: this.playTime + 1800, chargeUntil: 0,
-      warningUntil: 0, chargeAngle: 0, speed: faction === "goblin" ? 65 : 42 };
-    const offsets = [[-67, 8, "Left arm"], [67, 8, "Right arm"], [0, -67, "Crown"]];
-    this.bossParts = offsets.map(([dx, dy, name]) => {
-      const part = this.parts.create(x + dx, y + dy, "armor").setDepth(5).setImmovable(true);
-      Object.assign(part, { kind: "armor", hp: empowered ? 14 : 10, maxHp: empowered ? 14 : 10, dx, dy, partName: name });
-      part.body.setSize(44, 44);
-      part.body.moves = false;
-      return part;
+  updateGoblins() {
+    for(const goblin of this.goblins.getChildren()) {
+      if(!goblin.active)continue;
+      goblin.marker.setPosition(goblin.x,goblin.y-29);
+      if(this.playTime<goblin.stunnedUntil)continue;
+      if(goblin.carried)this.haulCoin(goblin);else this.seekLoot(goblin);
+    }
+  }
+  haulCoin(goblin) {
+    const altar = this.world(this.altarCol, this.altarRow);
+    if (Phaser.Math.Distance.Between(goblin.x, goblin.y, altar.x, altar.y) < 36) {
+      this.depositCoin(goblin);
+      return;
+    }
+    this.steer(goblin, this.altarCol, this.altarRow, MAZE.goblinSpeed);
+  }
+
+  depositCoin(goblin) {
+    if(!goblin.carried)return;
+    goblin.carried=0;goblin.step=null;goblin.setVelocity(0);goblin.marker.setVisible(false);
+    if(this.kingSummoned)return;
+    this.altarGold=Math.min(MAZE.goal,this.altarGold+1);
+    const p=this.world(this.altarCol,this.altarRow);
+    this.floatText(p.x,p.y-20,"RITUAL +1","#d7a2ec");
+    if(this.altarGold>=7&&!this.ritualWarned){
+      this.ritualWarned=true;this.notice("The ritual is nearly full. Intercept gold carriers!",5000);
+    }
+    if(this.altarGold>=MAZE.goal&&this.playTime>=MAZE.earliestKing)this.requestKing("ritual");
+  }
+  seekLoot(goblin) {
+    if (this.strikeChest(goblin)) return;
+    const goal = this.nearestCoin(goblin) || this.nearestChest(goblin);
+    if (!goal) {
+      goblin.setVelocity(0);
+      return;
+    }
+    const tile = this.tileOf(goal.x, goal.y);
+    this.steer(goblin, tile.col, tile.row, MAZE.goblinSpeed);
+  }
+
+  shootSkeletonArrow(skeleton) {
+    const angle = Phaser.Math.Angle.Between(skeleton.x, skeleton.y, this.player.x, this.player.y);
+    const shot = this.enemyShots.create(
+      skeleton.x + Math.cos(angle) * 30,
+      skeleton.y + Math.sin(angle) * 30,
+      "arrow"
+    ).setRotation(angle).setDepth(7);
+    shot.kind = "enemy-arrow";
+    shot.expires = this.playTime + 3000;
+    shot.setTint(0xff5353);
+    shot.body.setSize(18, 8);
+    this.physics.velocityFromRotation(angle, MAZE.skeletonArrowSpeed, shot.body.velocity);
+  }
+
+  updateSkeletons() {
+    const tile=this.tileOf(this.player.x,this.player.y);
+    for(const skeleton of this.skeletons.getChildren()) {
+      if(!skeleton.active||this.playTime<skeleton.stunnedUntil)continue;
+      const distance=Phaser.Math.Distance.Between(skeleton.x,skeleton.y,this.player.x,this.player.y);
+      const sees=distance<480&&this.lineClear(skeleton.x,skeleton.y,this.player.x,this.player.y);
+      if(sees&&this.playTime>=skeleton.nextShot-MAZE.skeletonWindup) {
+        skeleton.setVelocity(0);
+        if(this.playTime>=skeleton.nextShot) {
+          this.shootSkeletonArrow(skeleton);
+          skeleton.nextShot=this.playTime+MAZE.skeletonReload;
+        }
+      } else {
+        if(!sees)skeleton.nextShot=Math.max(skeleton.nextShot,this.playTime+MAZE.skeletonWindup);
+        if(sees&&distance<230)skeleton.setVelocity(0);
+        else this.steer(skeleton,tile.col,tile.row,MAZE.skeletonSpeed);
+      }
+    }
+  }
+  updateKing() {
+    const king=this.king;if(!king||!king.active)return;
+    if(king.state==="recover") {
+      king.setVelocity(0);king.charging=false;
+      if(this.playTime>=king.stateUntil)this.beginKingDash(king);
+    } else if(king.state==="windup") {
+      king.setVelocity(0);
+      if(this.playTime>=king.stateUntil) {
+        king.state="charge";king.charging=true;
+        king.dashUntil=this.playTime+MAZE.kingDash/MAZE.kingSpeed*1000;
+        this.physics.velocityFromRotation(king.chargeAngle,MAZE.kingSpeed,king.body.velocity);
+      }
+    } else if(this.playTime>=king.dashUntil) this.recoverKing(king);
+  }
+  beginKingDash(king) {
+    king.chargeAngle=Phaser.Math.Angle.Between(king.x,king.y,this.player.x,this.player.y);
+    king.lockX=king.x+Math.cos(king.chargeAngle)*MAZE.kingDash;
+    king.lockY=king.y+Math.sin(king.chargeAngle)*MAZE.kingDash;
+    king.state="windup";king.stateUntil=this.playTime+MAZE.kingWindup;
+    king.charging=false;king.setVelocity(0);
+    this.tone(130,.16,"triangle");
+  }
+  updateRespawns() {
+    this.respawns=this.respawns.filter(spot=>{
+      if(this.playTime<spot.at)return true;
+      const p=this.world(spot.col,spot.row);
+      const occupied=[this.player,...this.goblins.getChildren(),...this.skeletons.getChildren(),...this.kings.getChildren()]
+        .some(a=>a.active&&Phaser.Math.Distance.Between(a.x,a.y,p.x,p.y)<60);
+      if(occupied)return true;
+      if(!this.chestAt(spot.col,spot.row))this.spawnChest(spot.col,spot.row);
+      return false;
     });
-    this.notice(empowered ? "The monsters collected 30 gold! An empowered boss has arrived." : "Boss here: hit the 3 grey blocks first, then the red center.", 6500);
   }
-
-  shootBolt(x, y, angle, speed = 165) {
-    const shot = this.enemyShots.create(x, y, "bolt").setDepth(6);
-    shot.expires = this.playTime + 3500;
-    shot.setCircle(8, 1, 1);
-    this.physics.velocityFromRotation(angle, speed, shot.body.velocity);
-  }
-
-  updateEnemies() {
-    const loot = this.coins.getChildren();
-    for (const enemy of this.enemies.getChildren()) {
-      let target = this.player;
-      let nearest = 500;
-      for (const coin of loot) {
-        const distance = Phaser.Math.Distance.Between(enemy.x, enemy.y, coin.x, coin.y);
-        if (distance < nearest) { nearest = distance; target = coin; }
-      }
-      const playerDistance = Phaser.Math.Distance.Between(enemy.x, enemy.y, this.player.x, this.player.y);
-      const angle = Phaser.Math.Angle.Between(enemy.x, enemy.y, target.x, target.y);
-      const ranged = enemy.faction === "skeleton";
-      this.physics.velocityFromRotation(angle, ranged ? 65 : 100, enemy.body.velocity);
-      if (ranged && target === this.player && playerDistance < 260) enemy.setVelocity(0);
-      if (ranged && playerDistance < 500 && this.playTime > enemy.nextShot) {
-        const aim = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.player.x, this.player.y);
-        this.shootBolt(enemy.x, enemy.y, aim);
-        enemy.nextShot = this.playTime + 3200;
-      }
-    }
-  }
-
-  updateBoss(delta) {
-    if (!this.boss || !this.boss.core.active) return;
-    const boss = this.boss;
-    const core = boss.core;
-    const alive = this.bossParts.filter(part => part.active).length;
-    const angle = Phaser.Math.Angle.Between(core.x, core.y, this.player.x, this.player.y);
-    let speed = boss.speed;
-    let moveAngle = angle;
-    if (boss.faction === "goblin") {
-      if (this.playTime > boss.nextAction) {
-        boss.warningUntil = this.playTime + 650;
-        boss.chargeUntil = this.playTime + 1250;
-        boss.chargeAngle = angle;
-        boss.nextAction = this.playTime + 3400;
-      }
-      if (this.playTime < boss.warningUntil) speed = 0;
-      else if (this.playTime < boss.chargeUntil) { speed = 180 + alive * 35; moveAngle = boss.chargeAngle; }
-    } else if (this.playTime > boss.nextAction) {
-      const count = 4 + alive * 2;
-      for (let i = 0; i < count; i++) this.shootBolt(core.x, core.y, angle + i * Math.PI * 2 / count, 160);
-      boss.nextAction = this.playTime + 1700;
-    }
-    // Move the compound boss as one unit, with its armor attached to the core.
-    const seconds = delta / 1000;
-    core.setPosition(Phaser.Math.Clamp(core.x + Math.cos(moveAngle) * speed * seconds, 140, 1660),
-      Phaser.Math.Clamp(core.y + Math.sin(moveAngle) * speed * seconds, 140, 1260));
-    core.body.updateFromGameObject();
-    for (const part of this.bossParts) {
-      if (!part.active) continue;
-      part.setPosition(core.x + part.dx, core.y + part.dy);
-      part.body.updateFromGameObject();
-    }
-    core.setAlpha(alive ? 0.65 : 1);
-  }
-
   drawBars() {
     this.bars.clear();
-    for (const target of [...this.enemies.getChildren(), ...this.parts.getChildren()]) {
-      if (!target.active || (target.kind === "enemy" && target.hp === target.maxHp)) continue;
-      const width = target.kind === "core" ? 80 : 32;
-      const y = target.y - (target.kind === "core" ? 55 : 29);
-      this.bars.fillStyle(0x18151b).fillRect(target.x - width / 2, y, width, 5);
-      this.bars.fillStyle(target.kind === "armor" ? 0xe0b576 : 0xca727d)
-        .fillRect(target.x - width / 2, y, width * Math.max(0, target.hp / target.maxHp), 5);
+    const targets=[...this.goblins.getChildren(),...this.skeletons.getChildren(),...this.chests.getChildren()];
+    for(const target of targets) {
+      if(!target.active||target.hp===target.maxHp)continue;
+      const y=target.y-24;
+      this.bars.fillStyle(0x11131b).fillRect(target.x-17,y,34,4);
+      this.bars.fillStyle(target.kind==="chest"?0xecc979:0xe28287)
+        .fillRect(target.x-16,y+1,32*Math.max(0,target.hp/target.maxHp),2);
     }
-    if (this.boss && this.boss.core.active && this.playTime < this.boss.warningUntil) {
-      const { x, y } = this.boss.core;
-      this.bars.lineStyle(3, 0xef6d65).strokeCircle(x, y, 105);
-      this.bars.lineBetween(x, y, x + Math.cos(this.boss.chargeAngle) * 200, y + Math.sin(this.boss.chargeAngle) * 200);
+    const p=this.player,w=MAZE.weapons[this.weaponIndex];
+    this.bars.lineStyle(2,0x163e43,.8).strokeCircle(p.x,p.y,23);
+    this.bars.lineStyle(2,0x72dfd5,.9).beginPath();
+    const progress=Phaser.Math.Clamp(1-(this.nextAttack-this.playTime)/this.actionCooldown,0,1);
+    this.bars.arc(p.x,p.y,23,-Math.PI/2,-Math.PI/2+Math.PI*2*progress).strokePath();
+    this.bars.lineStyle(2,w.color,.65).lineBetween(p.x+Math.cos(this.aim)*24,p.y+Math.sin(this.aim)*24,
+      p.x+Math.cos(this.aim)*43,p.y+Math.sin(this.aim)*43);
+    const king=this.king;
+    if(king&&king.active&&king.state==="windup") {
+      this.bars.lineStyle(32,0xf07883,.16).lineBetween(king.x,king.y,king.lockX,king.lockY);
+      this.bars.lineStyle(2,0xf89191,.9).lineBetween(king.x,king.y,king.lockX,king.lockY).strokeCircle(king.lockX,king.lockY,22);
+    }
+    if(king&&king.active&&king.state==="recover") {
+      this.bars.lineStyle(2,0xecc979,.65).strokeCircle(king.x,king.y,48);
+    }
+    for(const s of this.skeletons.getChildren()) {
+      if(s.active&&this.playTime>=s.nextShot-MAZE.skeletonWindup)
+        this.bars.lineStyle(1,0xf07883,.65).strokeCircle(s.x,s.y,23);
+    }
+    this.effects.clear();
+    if(this.lastAttack&&this.playTime<this.effectUntil) {
+      const a=this.lastAttack,weapon=MAZE.weapons[a.index];
+      if(a.index<2){
+        const fade=(this.effectUntil-this.playTime)/160;
+        this.effects.fillStyle(weapon.color,fade*.16).slice(a.x,a.y,weapon.range,a.aim-weapon.arc,a.aim+weapon.arc,false).fillPath();
+        this.effects.lineStyle(a.index===1?7:4,weapon.color,fade).beginPath()
+          .arc(a.x,a.y,weapon.range-9,a.aim-weapon.arc,a.aim+weapon.arc).strokePath();
+      }
     }
   }
-
   notice(text, duration = 3200) {
-    ui.message.textContent = text;
+    mazeUi.message.textContent = text;
     this.messageUntil = this.playTime + duration;
   }
 
   refreshHud() {
-    ui.health.textContent = `Health: ${this.health}/100`;
-    ui.gold.textContent = `Gold: ${this.gold}`;
-    ui.weapon.textContent = `Weapon: ${RULES.weapons[this.weaponIndex].name} (${this.weaponIndex + 1})`;
-    ui.rivals.textContent = `Enemy gold: goblins ${this.enemyGold.goblin}, skeletons ${this.enemyGold.skeleton}. At 30 they summon a stronger boss.`;
-    if (this.boss) {
-      const remaining = this.bossParts.filter(part => part.active).length;
-      ui.boss.textContent = remaining
-        ? `Goal: break the boss's 3 grey blocks. ${remaining} left. The red center is protected.`
-        : `Goal: hit the boss's red center. Health: ${Math.max(0, this.boss.core.hp)}/${this.boss.core.maxHp}.`;
+    mazeUi.health.textContent=this.health+" / 100";
+    mazeUi["health-fill"].style.width=this.health+"%";
+    document.body.classList.toggle("low-health",this.health<=30);
+    mazeUi.gold.textContent=this.gold+" / "+MAZE.offer;
+    mazeUi.altar.textContent=this.altarGold+" / "+MAZE.goal;
+    mazeUi["altar-fill"].style.width=Math.min(100,this.altarGold/MAZE.goal*100)+"%";
+    mazeUi.clock.textContent=timeLabel(this.playTime);
+    const weapon=MAZE.weapons[this.weaponIndex],ready=this.playTime>=this.nextAttack;
+    mazeUi.weapon.textContent=weapon.name.toUpperCase()+(this.weaponIndex===2&&this.gold<1?" · NO GOLD":ready?" READY":" · RECOVERING");
+    mazeUi["cooldown-fill"].style.width=Phaser.Math.Clamp(1-(this.nextAttack-this.playTime)/this.actionCooldown,0,1)*100+"%";
+    document.querySelectorAll("[data-weapon]").forEach(button=>{
+      const selected=Number(button.dataset.weapon)===this.weaponIndex;
+      button.classList.toggle("selected",selected);button.setAttribute("aria-pressed",String(selected));
+    });
+    const muted=!!this.game.registry.get("muted");
+    mazeUi.sound.textContent=muted?"Sound off":"Sound on";
+    mazeUi.sound.setAttribute("aria-pressed",String(!muted));
+    mazeUi.pause.disabled=!this.started||this.ended;
+    mazeUi.pause.textContent=this.pausedGame?"Resume (P)":"Pause (P)";
+    if(this.king&&this.king.active) {
+      mazeUi["boss-health"].hidden=false;
+      mazeUi["boss-hp"].textContent=Math.max(0,this.king.hp)+" / "+this.king.maxHp;
+      mazeUi["boss-fill"].style.width=Math.max(0,this.king.hp/this.king.maxHp)*100+"%";
+      mazeUi.boss.textContent=this.king.state==="windup"?"Charge incoming. Step out of the red line.":"Dodge the charge. Strike during the King's recovery.";
+      mazeUi["phase-label"].textContent="THE KING IS";
+      mazeUi.awakening.textContent=this.king.state==="recover"?"EXPOSED":this.king.state==="windup"?"AIMING":"CHARGING";
     } else {
-      ui.boss.textContent = this.gold >= RULES.goal
-        ? "Goal: go to the purple square in the middle and press E to summon the boss."
-        : `Goal: collect ${RULES.goal} gold (${this.gold}/${RULES.goal}). Then return to the purple square and press E.`;
+      mazeUi["boss-health"].hidden=true;
+      mazeUi["phase-label"].textContent=this.pendingKing?"RITUAL COMPLETES IN":"KING AWAKENS IN";
+      mazeUi.awakening.textContent=timeLabel((this.pendingKing?this.pendingKing.at:MAZE.awakenAt)-this.playTime);
+      mazeUi.boss.textContent=this.pendingKing?"The King is waking at the altar. Make room."
+        :this.gold>=MAZE.offer?"Return to the altar. E offers 18 gold for a weaker King."
+        :"Break chests. Gather 18 gold. Intercept goblin carriers.";
     }
+    const altar=this.world(this.altarCol,this.altarRow);
+    const near=Phaser.Math.Distance.Between(this.player.x,this.player.y,altar.x,altar.y)<95;
+    mazeUi.interact.hidden=!this.started||this.ended||this.kingSummoned||!near;
+    if(near)mazeUi.interact.textContent=this.gold<MAZE.offer?"ALTAR · Bring 18 gold to weaken the King"
+      :this.playTime<MAZE.earliestKing?"Altar awakens in "+timeLabel(MAZE.earliestKing-this.playTime)+" · Keep your 18 gold"
+      :"E · OFFER 18 GOLD & CHALLENGE A WEAKER KING";
+    if(this.playTime>=this.bannerUntil)mazeUi.banner.hidden=true;
   }
-
   showOverlay(title, copy, button) {
-    ui["overlay-title"].textContent = title;
-    ui["overlay-copy"].textContent = copy;
-    ui.play.textContent = button;
-    ui.overlay.hidden = false;
+    mazeUi["overlay-title"].textContent = title;
+    mazeUi["overlay-copy"].textContent = copy;
+    mazeUi.play.textContent = button;
+    mazeUi.overlay.hidden = false;
   }
 
   finish(won) {
-    if (this.ended) return;
-    this.ended = true;
-    this.physics.world.pause();
+    if(this.ended)return;
+    this.ended=true;this.player.setVelocity(0);this.physics.world.pause();
+    mazeUi.banner.hidden=true;mazeUi.interact.hidden=true;
     this.refreshHud();
-    this.showOverlay(won ? "Boss defeated!" : "You fell in the dungeon",
-      `${won ? "All three parts and the core destroyed." : "Keep moving, break chests, and recover gold from monsters."} ${this.kills} monsters defeated · ${this.gold} gold left · ${Math.floor(this.playTime / 1000)} seconds. Press R or restart below.`, "Restart prototype");
-    this.notice(won ? "Victory!" : "Run over. Press R to try again.", 100000);
+    this.showOverlay(won?"The King has fallen.":"Lost in the gauntlet.",
+      (won?"The maze is yours. ":"Try intercepting carriers and attacking after the King's charge. ")+
+      timeLabel(this.playTime)+" elapsed · "+this.chestsOpened+" chests opened · "+
+      this.intercepted+" carriers intercepted · "+this.kills+" monsters defeated.",
+      "Run it again");
+    this.notice(won?"Victory. The ritual is broken.":"Run ended. Press R to try again.",100000);
+    this.tone(won?740:95,.3,"triangle");
+  }
+  update(_, delta) {
+    if(!this.started||this.ended||this.pausedGame)return;
+    this.playTime+=Math.min(delta,50);
+    this.movePlayer();
+    [this.keys.one,this.keys.two,this.keys.three].forEach((key,i)=>{
+      if(Phaser.Input.Keyboard.JustDown(key))this.selectWeapon(i);
+    });
+    if(this.pointerAim&&this.input.activePointer.isDown)this.aimAt(this.input.activePointer);
+    if(this.keys.space.isDown||(this.input.activePointer.isDown&&this.input.activePointer.leftButtonDown()))this.attack();
+    if(Phaser.Input.Keyboard.JustDown(this.keys.summon))this.tryOffering();
+    this.spawnActors();
+    this.updateGoblins();this.updateSkeletons();this.updateKing();
+    this.updateProgression();this.updateRespawns();this.expireShots();
+    this.refreshIdleMessage();this.drawBars();this.drawMinimap();this.refreshHud();
+  }
+  movePlayer() {
+    const x=Number(this.keys.right.isDown||this.cursors.right.isDown)-Number(this.keys.left.isDown||this.cursors.left.isDown);
+    const y=Number(this.keys.down.isDown||this.cursors.down.isDown)-Number(this.keys.up.isDown||this.cursors.up.isDown);
+    const vector=new Phaser.Math.Vector2(x,y).normalize().scale(MAZE.speed);
+    this.player.setVelocity(vector.x,vector.y).setFlipX(Math.cos(this.aim)<0);
+    if((x||y)&&(!this.pointerAim||this.keys.space.isDown))this.aim=Math.atan2(y,x);
+    this.playerLabel.setPosition(this.player.x,this.player.y-35);
+    if(this.playTime>=this.invulnerableUntil)this.player.clearTint().setAlpha(1);
+    else this.player.setAlpha(Math.floor(this.playTime/80)%2?.5:1);
+  }
+  spawnActors() {
+    const goblinCap=this.kingSummoned?3:this.playTime<45000?3:MAZE.goblinCap;
+    if(this.playTime>=this.nextGoblin&&this.goblins.countActive()<goblinCap) {
+      this.spawnGoblin();this.nextGoblin=this.playTime+MAZE.goblinInterval;
+    }
+    const skeletonCap=this.kingSummoned?1:this.playTime<50000?1:MAZE.skeletonCap;
+    if(this.playTime>=this.nextSkeleton&&this.skeletons.countActive()<skeletonCap) {
+      this.spawnSkeleton();this.nextSkeleton=this.playTime+MAZE.skeletonInterval;
+    }
+  }
+  expireShots() {
+    for(const shot of [...this.enemyShots.getChildren(),...this.playerShots.getChildren()])
+      if(shot.active&&this.playTime>=shot.expires)shot.destroy();
+  }
+  refreshIdleMessage() {
+    if(this.playTime<=this.messageUntil)return;
+    mazeUi.message.textContent=this.kingSummoned
+      ?"Free melee: 1 sword / 2 axe. Gold bow: 3. Dodge the red charge line."
+      :"Gold carriers run to the altar. Stop them to recover their treasure.";
+  }
+  lineClear(x1,y1,x2,y2) {
+    const n=Math.max(1,Math.ceil(Phaser.Math.Distance.Between(x1,y1,x2,y2)/14));
+    for(let i=1;i<=n;i++){
+      const t=this.tileOf(x1+(x2-x1)*i/n,y1+(y2-y1)*i/n);
+      if(this.grid[t.row][t.col]==="#")return false;
+    }
+    return true;
   }
 
-  update(_, delta) {
-    if (!this.started || this.ended || this.pausedGame) return;
-    delta = Math.min(delta, 50);
-    this.playTime += delta;
-    const x = Number(this.keys.right.isDown || this.cursors.right.isDown) - Number(this.keys.left.isDown || this.cursors.left.isDown);
-    const y = Number(this.keys.down.isDown || this.cursors.down.isDown) - Number(this.keys.up.isDown || this.cursors.up.isDown);
-    const vector = new Phaser.Math.Vector2(x, y).normalize().scale(RULES.speed);
-    this.player.setVelocity(vector.x, vector.y).setRotation(this.aim);
-    this.playerLabel.setPosition(this.player.x, this.player.y - 30);
-    if (this.playTime >= this.invulnerableUntil) this.player.clearTint();
-    [this.keys.one, this.keys.two, this.keys.three].forEach((key, index) => {
-      if (Phaser.Input.Keyboard.JustDown(key)) this.weaponIndex = index;
-    });
-    if (this.keys.space.isDown || this.input.activePointer.isDown) this.attack();
-    if (Phaser.Input.Keyboard.JustDown(this.keys.summon)) this.trySummon();
-    if (this.playTime >= this.effectUntil) this.effects.clear();
-    this.updateEnemies();
-    this.updateBoss(delta);
-    if (this.playTime > this.nextSpawn && this.enemies.countActive() < (this.boss ? 6 : 10)) {
-      this.spawnEnemy(Math.random() < 0.6 ? "goblin" : "skeleton");
-      this.nextSpawn = this.playTime + (this.boss ? 6500 : 4200);
-    }
-    if (this.playTime > this.nextChest && this.chests.countActive() < 14) {
-      const point = this.freePoint();
-      this.spawnChest(point.x, point.y);
-      this.nextChest = this.playTime + 14000;
-    }
-    if (this.playTime > this.nextGold && this.coins.countActive() < 65) {
-      const point = this.freePoint();
-      this.dropGold(point.x, point.y, 4);
-      this.nextGold = this.playTime + 10000;
-    }
-    for (const shot of [...this.playerShots.getChildren(), ...this.enemyShots.getChildren()]) {
-      if (this.playTime >= shot.expires) shot.destroy();
-    }
-    if (this.playTime > this.messageUntil) {
-      ui.message.textContent = this.boss ? "Break the three armor parts, then the core. P: pause · R: restart."
-        : "Gold: yellow · Chests: brown · Altar: center of room · E: summon with 30 gold";
-    }
-    this.drawBars();
-    this.refreshHud();
+  arrowHit(a,b) {
+    const shot=a.kind==="player-arrow"?a:b,target=shot===a?b:a;
+    if(!shot.active||!target.active)return;
+    const damage=shot.damage;shot.destroy();this.damageTarget(target,damage);
   }
+
+  tryOffering() {
+    if(!this.started||this.ended||this.pausedGame||this.kingSummoned)return false;
+    const p=this.world(this.altarCol,this.altarRow);
+    if(Phaser.Math.Distance.Between(this.player.x,this.player.y,p.x,p.y)>95) {
+      this.notice("Offer gold at the central purple altar.");return false;
+    }
+    if(this.gold<MAZE.offer){this.notice("The offering needs 18 gold. Break chests or intercept carriers.");return false;}
+    if(this.playTime<MAZE.earliestKing){this.notice("The altar accepts an offering after 1:00. Keep exploring.");return false;}
+    this.gold-=MAZE.offer;this.requestKing("offering");return true;
+  }
+
+  requestKing(reason) {
+    if(this.kingSummoned||this.playTime<MAZE.earliestKing)return false;
+    this.kingSummoned=true;this.pendingKing={reason,at:this.playTime+4500};
+    this.banner("THE KING IS WAKING",reason==="offering"?"Your offering weakens him. Move away from the altar."
+      :reason==="ritual"?"The goblins completed their ritual. An empowered King is coming."
+      :"The dungeon stirs. Move away from the central altar.",4500,"WARNING · CENTRAL ALTAR");
+    this.notice("The King arrives at the central altar in 4 seconds. Make room.",4500);
+    this.tone(100,.3,"sawtooth");return true;
+  }
+
+  updateProgression() {
+    if(this.pendingKing&&this.playTime>=this.pendingKing.at)this.summonKing(this.pendingKing.reason);
+    if(this.kingSummoned)return;
+    if(this.playTime>=MAZE.earliestKing&&this.altarGold>=MAZE.goal)this.requestKing("ritual");
+    else if(this.playTime>=MAZE.awakenAt)this.requestKing("time");
+    else if(this.playTime>=MAZE.awakenAt-15000&&!this.warningShown){
+      this.warningShown=true;this.notice("The King wakes in 15 seconds. Prepare at the central altar.",5500);
+    }
+  }
+
+  recoverKing(king) {
+    king.state="recover";king.stateUntil=this.playTime+MAZE.kingStun;
+    king.charging=false;king.setVelocity(0);
+  }
+
+  banner(title,copy,duration,kicker="THE ALTAR RUN") {
+    mazeUi["banner-title"].textContent=title;mazeUi["banner-copy"].textContent=copy;
+    mazeUi["banner-kicker"].textContent=kicker;mazeUi.banner.hidden=false;
+    this.bannerUntil=this.playTime+duration;
+  }
+
+  hitFeedback(target,amount) {
+    const {x,y}=target;
+    target.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    this.time.delayedCall(90,()=>{if(target.active)target.clearTint();});
+    this.floatText(x,y-23,String(amount),"#fff1ce");
+    const mark=this.add.graphics().setDepth(12);
+    mark.lineStyle(2,0xfff1ce).lineBetween(x-14,y-14,x-7,y-7)
+      .lineBetween(x+14,y-14,x+7,y-7).lineBetween(x-14,y+14,x-7,y+7).lineBetween(x+14,y+14,x+7,y+7);
+    this.tweens.add({targets:mark,alpha:0,duration:160,onComplete:()=>mark.destroy()});
+    this.tone(330,.035,"square");
+  }
+
+  floatText(x,y,text,color) {
+    const label=this.add.text(x,y,text,{fontFamily:"monospace",fontSize:"12px",fontStyle:"bold",
+      color,stroke:"#14141e",strokeThickness:3}).setOrigin(.5).setDepth(15);
+    this.tweens.add({targets:label,y:y-25,alpha:0,duration:700,onComplete:()=>label.destroy()});
+  }
+
+  drawMinimap() {
+    const g=this.map,scale=5,left=this.scale.width-this.cols*scale-24,top=34;
+    this.mapTitle.setX(this.scale.width-24);
+    this.mapHint.setX(this.scale.width-24);
+    g.clear().fillStyle(0x10131d,.94).fillRect(left-7,top-7,this.cols*scale+14,this.rows*scale+14);
+    g.lineStyle(1,0x4d465c).strokeRect(left-7,top-7,this.cols*scale+14,this.rows*scale+14);
+    for(let r=0;r<this.rows;r++)for(let c=0;c<this.cols;c++){
+      g.fillStyle(this.grid[r][c]==="#"?0x303646:0x555467)
+        .fillRect(left+c*scale,top+r*scale,scale-1,scale-1);
+    }
+    const dot=(x,y,color,size=3)=>{
+      const t=this.tileOf(x,y);g.fillStyle(color).fillRect(left+t.col*scale,top+t.row*scale,size,size);
+    };
+    for(const chest of this.chests.getChildren())if(chest.active)dot(chest.x,chest.y,0xecc979);
+    for(const goblin of this.goblins.getChildren())if(goblin.active&&goblin.carried)dot(goblin.x,goblin.y,0xf4976b);
+    const altar=this.world(this.altarCol,this.altarRow);dot(altar.x,altar.y,0xc795e8,5);
+    if(this.king&&this.king.active)dot(this.king.x,this.king.y,0xff7181,6);
+    dot(this.player.x,this.player.y,0x8ff5e5,4);
+  }
+
+  initAudio() {
+    if(!this.game.registry.get("audio")){
+      try{const Context=window.AudioContext||window.webkitAudioContext;
+        if(Context)this.game.registry.set("audio",new Context());}catch(_){}
+    }
+    const audio=this.game.registry.get("audio");
+    if(audio&&audio.state==="suspended")audio.resume().catch(()=>{});
+  }
+
+  tone(frequency,duration,type) {
+    const audio=this.game.registry.get("audio");
+    if(!audio||audio.state!=="running"||this.game.registry.get("muted"))return;
+    const oscillator=audio.createOscillator(),gain=audio.createGain(),at=audio.currentTime;
+    oscillator.type=type;oscillator.frequency.setValueAtTime(frequency,at);
+    oscillator.frequency.exponentialRampToValueAtTime(Math.max(25,frequency*.6),at+duration);
+    gain.gain.setValueAtTime(.018,at);gain.gain.exponentialRampToValueAtTime(.001,at+duration);
+    oscillator.connect(gain);gain.connect(audio.destination);oscillator.start(at);oscillator.stop(at+duration);
+    oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};
+  }
+
 }
 
+window.MAZE = MAZE;
 window.game = new Phaser.Game({
   type: Phaser.AUTO,
-  width: 1000, height: 640,
-  parent: "game", backgroundColor: "#262329",
+  width: 1100,
+  height: 670,
+  parent: "game",
+  backgroundColor: "#262329",
   physics: { default: "arcade", arcade: { debug: false } },
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: Dungeon,
+  scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.NO_CENTER },
+  scene: Maze,
   render: { antialias: false },
   audio: { noAudio: true }
 });
