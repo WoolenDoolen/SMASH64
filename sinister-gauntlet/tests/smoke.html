@@ -47,6 +47,55 @@ function run(game,scene,win){
   for(const tile of scene.edgeTiles)
    assert(scene.nextStep(tile.col,tile.row,scene.altarCol,scene.altarRow),"Disconnected spawn");
  });
+ check("spawned sprites contain visible art and their bodies fit the artwork",()=>{
+  fresh();
+  scene.nextGoblin=scene.nextSkeleton=0;
+  scene.spawnActors();
+  const king=scene.summonKing();
+  for(const chest of scene.chests.getChildren().slice(0,3))scene.destroyChest(chest);
+  const samples=[
+   scene.player,scene.goblins.getChildren()[0],scene.skeletons.getChildren()[0],king,
+   scene.chests.getChildren()[0],scene.coins.getChildren()[0],scene.heals.getChildren()[0]
+  ];
+  const ctx=win.document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+  for(const sprite of samples){
+   assert(sprite && sprite.active && sprite.visible,"Missing spawn");
+   const f=sprite.frame;
+   assert(sprite.texture.key!=="__MISSING","Missing texture");
+   ctx.canvas.width=f.cutWidth;ctx.canvas.height=f.cutHeight;
+   ctx.drawImage(f.source.image,f.cutX,f.cutY,f.cutWidth,f.cutHeight,0,0,f.cutWidth,f.cutHeight);
+   const rgba=ctx.getImageData(0,0,f.cutWidth,f.cutHeight).data;
+   let left=f.cutWidth,top=f.cutHeight,right=-1,bottom=-1;
+   for(let y=0;y<f.cutHeight;y++)for(let x=0;x<f.cutWidth;x++){
+    if(!rgba[4*(y*f.cutWidth+x)+3])continue;
+    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+   }
+   assert(right>=left,f.name+" is transparent");
+   const body=sprite.body;
+   if(body.updateBounds)body.updateFromGameObject();
+   assert(Math.abs(body.center.x-sprite.x)<1 && Math.abs(body.center.y-sprite.y)<1,f.name+" hitbox is off center");
+   assert(body.width<=(right-left+2)*sprite.scaleX && body.height<=(bottom-top+2)*sprite.scaleY,
+    f.name+" hitbox exceeds the visible sprite");
+   assert(Math.abs(left+right+1-f.cutWidth)<=2 && Math.abs(top+bottom+1-f.cutHeight)<=2,f.name+" art is off center");
+  }
+  const altar=at(scene.altarCol,scene.altarRow);
+  assert(king.x===altar.x && king.y===altar.y,"King missed the altar center");
+  for(const wall of scene.walls.getChildren()){
+   assert(wall.body.x===wall.col*M.tile && wall.body.y===wall.row*M.tile,"Wall is off grid");
+   assert(wall.body.width===M.tile && wall.body.height===M.tile,"Wall does not fill a tile");
+  }
+ });
+ check("edge spawns skip a chest and an existing monster, then reuse a freed tile",()=>{
+  fresh();
+  const chest=scene.chestAt(12,2);
+  scene.edgeTiles=[{col:chest.col,row:chest.row},{col:2,row:2}];
+  const free=at(2,2),g=scene.spawnGoblin();
+  assert(g && g.x===free.x && g.y===free.y,"Goblin spawned on chest");
+  assert(!scene.spawnSkeleton(),"Skeleton spawned on an occupied tile");
+  g.destroy();
+  const archer=scene.spawnSkeleton();
+  assert(archer && archer.x===free.x && archer.y===free.y,"Freed tile was not reused");
+ });
  check("normalized movement and wall collision",()=>{
   fresh();scene.keys.right.isDown=true;scene.keys.down.isDown=true;step();
   assert(Math.abs(scene.player.body.velocity.length()-M.speed)<.1);

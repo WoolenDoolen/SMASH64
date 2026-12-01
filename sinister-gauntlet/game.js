@@ -17,6 +17,23 @@ const MAZE = {
   ]
 };
 
+// Each sheet has its own column count. Use cell coordinates and crop the
+// transparent margins so the sprite origin is the center of the visible art.
+const ART_CELL = 32;
+const TILE_SCALE = MAZE.tile / ART_CELL;
+const SHEETS = {
+  tiles: {
+    floor: [0, 0], wall: [0, 1], altar: [14, 16], chest: [0, 17, 4, 6, 24, 20]
+  },
+  rogues: { player: [0, 1, 6, 1, 22, 30] },
+  monsters: {
+    goblin: [2, 0, 6, 13, 16, 16],
+    skeleton: [0, 4, 4, 3, 22, 28],
+    king: [5, 0, 8, 15, 16, 16]
+  },
+  items: { coin: [0, 24, 13, 16, 6, 6], potion: [4, 19, 11, 9, 10, 16] }
+};
+
 const MAZE_ROWS = [
   "#########################",
   "#########################",
@@ -57,30 +74,14 @@ class Maze extends Phaser.Scene {
   constructor() { super("Maze"); }
 
   preload() {
-    this.load.spritesheet("dungeonTiles", "assets/tiles.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
-
-    this.load.spritesheet("rogueSprites", "assets/rogues.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
-
-    this.load.spritesheet("monsterSprites", "assets/monsters.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
-
-    this.load.spritesheet("itemSprites", "assets/items.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
+    for (const sheet of Object.keys(SHEETS)) {
+      if (!this.textures.exists(sheet)) this.load.image(sheet, `assets/${sheet}.png`);
+    }
   }
 
   create() {
     this.prepareRun();
-    this.makeTextures();
+    if (!this.prepareArt()) return;
     this.createGroups();
     this.buildMap();
     this.createPlayer();
@@ -148,13 +149,9 @@ class Maze extends Phaser.Scene {
   }
   createPlayer() {
     const start = this.world(this.altarCol, this.altarRow + 2);
-    this.player = this.physics.add.sprite(
-      start.x,
-      start.y,
-      "rogueSprites",
-      7
-    ).setDepth(5);
-    this.player.setCircle(13, 7, 7).setCollideWorldBounds(true).setBounce(0);
+    this.player = this.physics.add.sprite(start.x, start.y, "rogues", "player")
+      .setScale(TILE_SCALE).setDepth(5);
+    this.player.setCircle(7, 4, 8).setCollideWorldBounds(true).setBounce(0);
     this.playerLabel = this.add.text(start.x, start.y - 34, "YOU", {
       fontFamily: "monospace", fontSize: "11px", color: "#9de7e0",
       backgroundColor: "#12171c", padding: { x: 4, y: 2 }
@@ -165,7 +162,7 @@ class Maze extends Phaser.Scene {
       this.physics.add.collider(actor, this.walls);
       this.physics.add.collider(actor, this.chests);
     }
-    this.physics.add.overlap(this.player, this.coins, (a, b) => this.collectPlayer(a, b));
+    this.physics.add.overlap(this.player, this.coins, (_, coin) => this.collectPlayer(coin));
     this.physics.add.overlap(this.goblins, this.coins, (a, b) => this.collectGoblin(a, b));
     this.physics.add.overlap(this.player, this.heals, (_, heal) => {
       if (!this.started || this.ended || this.health === 100) return;
@@ -238,113 +235,40 @@ class Maze extends Phaser.Scene {
     mazeUi.play.textContent = "Enter the maze";
     this.notice("Find treasure. Watch for goblins carrying gold.", 100000);
   }
-  makeTextures() {
-    if (this.textures.exists("player")) return;
-    const g = this.make.graphics({ x: 0, y: 0, add: false });
-    const paint = (key, w, h, draw) => { g.clear(); draw(g); g.generateTexture(key, w, h); };
-    this.paintActors(paint);
-    this.paintProps(paint);
-    this.paintKing(paint);
-    g.destroy();
-  }
-
-  paintActors(paint) {
-    paint("player", 40, 40, g => {
-      g.fillStyle(0x080d16,.5).fillEllipse(20,34,32,10);
-      g.fillStyle(0x3c6b7c).fillRect(10,15,20,18);
-      g.fillStyle(0x72dfd5).fillRect(8,18,9,13).fillRect(15,11,16,16);
-      g.fillStyle(0xc6e7df).fillRect(13,7,15,12);
-      g.fillStyle(0x263c51).fillRect(11,4,19,7).fillRect(9,8,6,12);
-      g.fillStyle(0x0e2236).fillRect(24,12,4,4);
-      g.fillStyle(0xecc979).fillRect(11,26,18,3);
-      g.fillStyle(0x15222d).fillRect(13,32,6,6).fillRect(24,32,6,6);
-      g.fillStyle(0xe5f4e9).fillRect(6,20,3,9);
-    });
-    paint("goblin", 36, 36, g => {
-      g.fillStyle(0x080d16,.5).fillEllipse(18,31,29,9);
-      g.fillStyle(0x34583e).fillRect(8,17,20,14);
-      g.fillStyle(0x82b85b).fillRect(7,6,22,17).fillTriangle(7,7,1,3,6,17).fillTriangle(29,7,35,3,30,17);
-      g.fillStyle(0x182820).fillRect(10,11,5,4).fillRect(22,11,5,4);
-      g.fillStyle(0xffd280).fillRect(11,12,3,2).fillRect(23,12,3,2);
-      g.fillStyle(0xb3d18d).fillRect(13,20,11,3);
-      g.fillStyle(0x897259).fillRect(8,25,20,4);
-      g.fillStyle(0x26362c).fillRect(7,30,7,5).fillRect(23,30,7,5);
-    });
-    paint("skeleton", 36, 36, g => {
-      g.fillStyle(0x080d16,.5).fillEllipse(18,31,29,9);
-      g.fillStyle(0x6a526c).fillTriangle(18,7,3,33,32,33);
-      g.fillStyle(0xd4d1bf).fillRoundedRect(8,4,21,19,4);
-      g.fillStyle(0x2b2635).fillRect(11,10,5,5).fillRect(22,10,5,5).fillRect(17,17,4,4);
-      g.fillStyle(0xd4d1bf).fillRect(15,24,6,10).fillRect(10,26,16,3);
-      g.lineStyle(2,0xc69e72).strokeCircle(30,24,7);
-    });
-  }
-  paintProps(paint) {
-    paint("chest", 44, 34, g => {
-      g.fillStyle(0x0e111a,.6).fillEllipse(22,29,43,10);
-      g.fillStyle(0x5f4033).fillRect(2,6,40,24);
-      g.fillStyle(0xa87744).fillRect(4,4,36,14);
-      g.fillStyle(0xd2ad62).fillRect(3,4,4,26).fillRect(37,4,4,26).fillRect(2,16,40,3);
-      g.fillStyle(0xffdc88).fillRect(18,14,8,10);
-      g.fillStyle(0x503f37).fillRect(21,17,3,4);
-    });
-    paint("pillar", 64, 64, g => {
-      g.fillStyle(0x131722).fillRect(0,0,64,64);
-      g.fillStyle(0x303747).fillRect(1,1,62,53);
-      g.fillStyle(0x3c4353).fillRect(2,2,60,5);
-      g.fillStyle(0x262d3a).fillRect(1,34,62,20);
-      g.lineStyle(2,0x1c2230).lineBetween(1,26,63,26).lineBetween(32,2,32,26).lineBetween(15,27,15,53);
-      g.fillStyle(0x445044,.5).fillRect(4,44,10,4).fillRect(7,48,14,3);
-      g.fillStyle(0x080c15,.3).fillRect(0,55,64,9);
-    });
-    paint("coin", 18, 18, g => {
-      g.fillStyle(0x4b3b29).fillCircle(9,10,8);
-      g.fillStyle(0xecc979).fillCircle(9,8,7);
-      g.fillStyle(0xffe9a9).fillRect(7,3,3,9);
-      g.lineStyle(1,0xa77d3d).strokeCircle(9,8,5);
-    });
-    paint("heal", 20, 24, g => {
-      g.fillStyle(0xb5d2c8).fillRect(7,1,6,5);
-      g.fillStyle(0x4d9c8e).fillRoundedRect(3,7,14,16,4);
-      g.fillStyle(0x9df4c6).fillRect(8,10,4,11).fillRect(5,13,10,4);
-    });
-    paint("arrow", 28, 10, g => {
+  prepareArt() {
+    for (const [sheet, frames] of Object.entries(SHEETS)) {
+      if (!this.textures.exists(sheet)) {
+        const error = document.getElementById("load-error");
+        error.textContent = `Could not load assets/${sheet}.png. Check the game files and reload.`;
+        error.hidden = false;
+        mazeUi.play.disabled = true;
+        return false;
+      }
+      const texture = this.textures.get(sheet);
+      for (const [name, [col, row, x = 0, y = 0, w = ART_CELL, h = ART_CELL]] of Object.entries(frames)) {
+        if (!texture.has(name)) texture.add(name, 0, col * ART_CELL + x, row * ART_CELL + y, w, h);
+      }
+    }
+    if (!this.textures.exists("arrow")) {
+      const g = this.make.graphics({ add: false });
       g.lineStyle(2,0xf7dca1).lineBetween(1,5,23,5);
       g.fillStyle(0xffefce).fillTriangle(28,5,20,0,20,10);
       g.lineStyle(2,0xa7d6cd).lineBetween(2,1,7,5).lineBetween(2,9,7,5);
-    });
+      g.generateTexture("arrow", 28, 10);
+      g.destroy();
+    }
+    return true;
   }
-  paintKing(paint) {
-    paint("king", 80, 88, g => {
-      g.fillStyle(0x090b12,.6).fillEllipse(40,77,76,19);
-      g.fillStyle(0x65405c).fillTriangle(40,22,2,80,77,80);
-      g.fillStyle(0x3c8052).fillRect(13,32,54,41);
-      g.fillStyle(0x82b85b).fillRect(20,17,42,30);
-      g.fillStyle(0xecc979).fillRect(17,11,47,8).fillTriangle(17,13,14,0,32,13).fillTriangle(33,13,40,0,47,13).fillTriangle(49,13,67,0,63,13);
-      g.fillStyle(0x13291f).fillRect(25,28,10,6).fillRect(48,28,10,6);
-      g.fillStyle(0xff996e).fillRect(28,29,5,3).fillRect(50,29,5,3);
-      g.fillStyle(0xefe2af).fillTriangle(26,40,30,50,33,40).fillTriangle(49,40,52,50,56,40);
-      g.fillStyle(0xecc979).fillRect(13,61,54,7);
-      g.fillStyle(0x233a2e).fillRect(16,74,16,9).fillRect(51,74,16,9);
-      g.fillStyle(0x7d8992).fillRect(5,38,10,23).fillRect(65,38,10,23);
-    });
+  placeFloor(col, row) {
+    const spot = this.world(col, row);
+    this.add.image(spot.x, spot.y, "tiles", "floor").setScale(TILE_SCALE).setDepth(0);
   }
   buildMap() {
     const floor = this.add.graphics().setDepth(-1);
     floor.fillStyle(0x1c222d).fillRect(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
     for (let row = 0; row < this.rows; row++) {
       for (let col = 0; col < this.cols; col++) {
-        if (this.grid[row][col] !== "#") {
-          const tileFrame = 0;
-          this.add.image(
-            col * MAZE.tile + MAZE.tile / 2,
-            row * MAZE.tile + MAZE.tile / 2,
-            "dungeonTiles",
-            tileFrame
-          )
-            .setDisplaySize(MAZE.tile, MAZE.tile)
-            .setDepth(0);
-        }
+        if (this.grid[row][col] !== "#") this.placeFloor(col, row);
         this.placeCell(col, row, floor);
       }
     }
@@ -371,19 +295,10 @@ class Maze extends Phaser.Scene {
 
   placeWall(col, row) {
     const spot = this.world(col, row);
-  
-    const wall = this.walls.create(
-      spot.x,
-      spot.y,
-      "dungeonTiles",
-      17,
-    );
-  
-    wall.setDisplaySize(MAZE.tile, MAZE.tile);
+    const wall = this.walls.create(spot.x, spot.y, "tiles", "wall").setScale(TILE_SCALE);
     wall.kind = "wall";
     wall.col = col;
     wall.row = row;
-    wall.body.setSize(MAZE.tile, MAZE.tile);
     wall.refreshBody();
   }
 
@@ -405,9 +320,8 @@ class Maze extends Phaser.Scene {
     altar.fillStyle(0x661111).fillRect(spot.x - 24, spot.y - 24, 48, 48);
     altar.lineStyle(2, 0xff3333).strokeRect(spot.x - 24, spot.y - 24, 48, 48);
 
-    // Tile sprite 17.o
-    this.add.image(spot.x, spot.y, "dungeonTiles", 16 * 17 + 14)
-      .setDisplaySize(48, 48)
+    this.add.image(spot.x, spot.y, "tiles", "altar")
+      .setScale(TILE_SCALE)
       .setDepth(2);
 
     this.altarLabel = this.add.text(spot.x, spot.y + 76, "THE ALTAR", {
@@ -490,14 +404,10 @@ class Maze extends Phaser.Scene {
 
   spawnChest(col, row) {
     const spot = this.world(col,row);
-    const chest = this.chests.create(
-      spot.x,
-      spot.y,
-      "dungeonTiles",
-      289
-    ).setDepth(2).setDisplaySize(48, 48);
+    const chest = this.chests.create(spot.x, spot.y, "tiles", "chest").setDepth(2).setScale(TILE_SCALE);
     Object.assign(chest,{kind:"chest",col,row,hp:MAZE.chestHp,maxHp:MAZE.chestHp});
-    chest.body.setSize(40,28); chest.refreshBody();
+    chest.refreshBody();
+    chest.body.setSize(40, 28);
     if (!this.chestTiles.some(t=>t.col===col&&t.row===row)) this.chestTiles.push({col,row});
     return chest;
   }
@@ -507,7 +417,7 @@ class Maze extends Phaser.Scene {
       const px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;
       const tile=this.tileOf(px,py);
       const safe=this.grid[tile.row][tile.col]!=="#";
-      this.coins.create(safe?px:x,safe?py:y,"coin").setDepth(2);
+      this.coins.create(safe?px:x,safe?py:y,"items","coin").setDepth(2).setScale(TILE_SCALE).refreshBody();
     }
   }
   damageChest(chest, amount) {
@@ -522,24 +432,32 @@ class Maze extends Phaser.Scene {
     chest.destroy();
     this.dropGold(x,y,4);
     this.chestsOpened++;
-    if(this.chestsOpened%3===0) this.heals.create(x,y,"heal").setDepth(3);
+    if(this.chestsOpened%3===0) this.heals.create(x,y,"items","potion").setDepth(3).setScale(TILE_SCALE).refreshBody();
     this.respawns.push({col,row,at:this.playTime+MAZE.chestRespawn});
     this.tone(160,.08,"triangle");
   }
+  freeEdgeSpawn(minPlayerDistance) {
+    const actors = [this.player, ...this.goblins.getChildren(), ...this.skeletons.getChildren()];
+    if (this.king) actors.push(this.king);
+    const open = this.edgeTiles.filter(({ col, row }) => {
+      const spot = this.world(col, row);
+      return !this.chestAt(col, row) && actors.every(actor =>
+        Phaser.Math.Distance.Between(actor.x, actor.y, spot.x, spot.y) >=
+          (actor === this.player ? minPlayerDistance : MAZE.tile));
+    });
+    if (!open.length) return null;
+    const tile = Phaser.Utils.Array.GetRandom(open);
+    return this.world(tile.col, tile.row);
+  }
   spawnGoblin(x, y) {
-    if(x===undefined) {
-      const tiles=this.edgeTiles.filter(t=>{
-        const p=this.world(t.col,t.row);
-        return Phaser.Math.Distance.Between(p.x,p.y,this.player.x,this.player.y)>300;
-      });
-      const tile=Phaser.Utils.Array.GetRandom(tiles.length?tiles:this.edgeTiles);
-      ({x,y}=this.world(tile.col,tile.row));
+    if (x === undefined) {
+      const spot = this.freeEdgeSpawn(300);
+      if (!spot) return null;
+      ({ x, y } = spot);
     }
-    const goblin=this.goblins.create(x,y,"monsterSprites",2)
-      .setDepth(4)
-      .setDisplaySize(48,48);
+    const goblin = this.goblins.create(x, y, "monsters", "goblin").setDepth(4).setScale(TILE_SCALE);
     Object.assign(goblin,{kind:"goblin",hp:4,maxHp:4,carried:0,nextRepath:0,step:null,nextChestHit:0,stunnedUntil:0});
-    goblin.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
+    goblin.setCircle(6, 2, 2).setCollideWorldBounds(true).setBounce(0);
     goblin.marker=this.add.text(x,y-27,"● TO ALTAR",{
       fontFamily:"monospace",fontSize:"10px",color:"#ffcc7e",backgroundColor:"#32271fe8",padding:{x:3,y:2}
     }).setOrigin(.5).setDepth(10).setVisible(false);
@@ -547,20 +465,18 @@ class Maze extends Phaser.Scene {
     return goblin;
   }
   spawnSkeleton(x, y) {
-    if(x===undefined) {
-      const tile=Phaser.Utils.Array.GetRandom(this.edgeTiles);
-      ({x,y}=this.world(tile.col,tile.row));
+    if (x === undefined) {
+      const spot = this.freeEdgeSpawn(MAZE.tile);
+      if (!spot) return null;
+      ({ x, y } = spot);
     }
-    const skeleton=this.skeletons.create(x,y,"monsterSprites",68)
-      .setDepth(4)
-      .setDisplaySize(48,48);
+    const skeleton = this.skeletons.create(x, y, "monsters", "skeleton").setDepth(4).setScale(TILE_SCALE);
     Object.assign(skeleton,{kind:"skeleton",hp:4,maxHp:4,nextRepath:0,step:null,
       nextShot:this.playTime+MAZE.skeletonWindup+1600,stunnedUntil:0});
-    skeleton.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
+    skeleton.setCircle(6, 5, 8).setCollideWorldBounds(true).setBounce(0);
     return skeleton;
   }
-  collectPlayer(a, b) {
-    const coin=a.texture&&a.texture.key==="coin"?a:b;
+  collectPlayer(coin) {
     if(!this.started||this.ended||this.pausedGame||!coin.active)return;
     coin.destroy();this.gold++;
     this.tone(640+(this.gold%4)*90,.035,"sine");
@@ -677,18 +593,14 @@ class Maze extends Phaser.Scene {
   summonKing(reason = "time") {
     if(this.king&&this.king.active)return this.king;
     const spot=this.world(this.altarCol,this.altarRow);
-    const king=this.kings.create(
-      spot.x,
-      spot.y-24,
-      "monsterSprites",
-      5
-    ).setDepth(6).setDisplaySize(112, 112);
+    const king = this.kings.create(spot.x, spot.y, "monsters", "king")
+      .setDepth(6).setScale(TILE_SCALE * 3);
     const hp=reason==="offering"?28:reason==="ritual"?52:MAZE.kingHp;
     Object.assign(king,{kind:"king",hp,maxHp:hp,state:"recover",
-      stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y-24,
+      stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y,
       reason,stunUntil:0,dashUntil:0});
     king.setCollideWorldBounds(true).setBounce(0);
-    king.body.setSize(52,58).setOffset(14,27);
+    king.body.setSize(10, 10);
     this.king=king;this.kingSummoned=true;this.pendingKing=null;
     this.banner("THE KING HAS RISEN",reason==="offering"?"Your offering weakened him. Dodge the charge, then strike.":"Dodge the charge. Strike while he recovers.",1600,"BOSS ENCOUNTER");
     this.notice("The King locks his charge direction. Step aside, then attack during recovery.",6500);
@@ -706,6 +618,7 @@ class Maze extends Phaser.Scene {
     // Keep the outer boundary intact; interior walls become new routes.
     if(wall.col<2||wall.row<2||wall.col>=this.cols-2||wall.row>=this.rows-2)return;
     this.grid[wall.row][wall.col]=".";
+    this.placeFloor(wall.col, wall.row);
     this.floatText(wall.x,wall.y,"CRASH","#b4b7c8");
     wall.destroy();
     if(!reducedMotion)this.cameras.main.shake(70,.002);
@@ -1182,7 +1095,8 @@ class Maze extends Phaser.Scene {
 
 window.MAZE = MAZE;
 window.game = new Phaser.Game({
-  type: Phaser.AUTO,
+  type: location.protocol === "file:" ? Phaser.CANVAS : Phaser.AUTO,
+  loader: { imageLoadType: "HTMLImageElement", crossOrigin: null },
   width: 1100,
   height: 670,
   parent: "game",
@@ -1190,6 +1104,6 @@ window.game = new Phaser.Game({
   physics: { default: "arcade", arcade: { debug: false } },
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.NO_CENTER },
   scene: Maze,
-  render: { antialias: false },
+  render: { pixelArt: true, roundPixels: true },
   audio: { noAudio: true }
 });
