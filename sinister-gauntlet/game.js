@@ -56,6 +56,28 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matc
 class Maze extends Phaser.Scene {
   constructor() { super("Maze"); }
 
+  preload() {
+    this.load.spritesheet("dungeonTiles", "assets/tiles.png", {
+      frameWidth: 32,
+      frameHeight: 32
+    });
+
+    this.load.spritesheet("rogueSprites", "assets/rogues.png", {
+      frameWidth: 32,
+      frameHeight: 32
+    });
+
+    this.load.spritesheet("monsterSprites", "assets/monsters.png", {
+      frameWidth: 32,
+      frameHeight: 32
+    });
+
+    this.load.spritesheet("itemSprites", "assets/items.png", {
+      frameWidth: 32,
+      frameHeight: 32
+    });
+  }
+
   create() {
     this.prepareRun();
     this.makeTextures();
@@ -126,7 +148,12 @@ class Maze extends Phaser.Scene {
   }
   createPlayer() {
     const start = this.world(this.altarCol, this.altarRow + 2);
-    this.player = this.physics.add.sprite(start.x, start.y, "player").setDepth(5);
+    this.player = this.physics.add.sprite(
+      start.x,
+      start.y,
+      "rogueSprites",
+      7
+    ).setDepth(5);
     this.player.setCircle(13, 7, 7).setCollideWorldBounds(true).setBounce(0);
     this.playerLabel = this.add.text(start.x, start.y - 34, "YOU", {
       fontFamily: "monospace", fontSize: "11px", color: "#9de7e0",
@@ -303,18 +330,20 @@ class Maze extends Phaser.Scene {
     });
   }
   buildMap() {
-    const floor = this.add.graphics().setDepth(0);
+    const floor = this.add.graphics().setDepth(-1);
     floor.fillStyle(0x1c222d).fillRect(0, 0, this.cols * MAZE.tile, this.rows * MAZE.tile);
     for (let row = 0; row < this.rows; row++) {
       for (let col = 0; col < this.cols; col++) {
         if (this.grid[row][col] !== "#") {
-          const shade = (col * 7 + row * 11) % 3;
-          floor.fillStyle([0x202734,0x222935,0x252c37][shade])
-            .fillRect(col*64+1, row*64+1, 62, 62);
-          floor.lineStyle(1,0x2c3340,.6).lineBetween(col*64+4,row*64+32,col*64+60,row*64+32);
-          if ((col+row)%7===0) {
-            floor.fillStyle(0x4c5260,.35).fillRect(col*64+11,row*64+14,6,2).fillRect(col*64+43,row*64+47,4,3);
-          }
+          const tileFrame = 0;
+          this.add.image(
+            col * MAZE.tile + MAZE.tile / 2,
+            row * MAZE.tile + MAZE.tile / 2,
+            "dungeonTiles",
+            tileFrame
+          )
+            .setDisplaySize(MAZE.tile, MAZE.tile)
+            .setDepth(0);
         }
         this.placeCell(col, row, floor);
       }
@@ -342,7 +371,15 @@ class Maze extends Phaser.Scene {
 
   placeWall(col, row) {
     const spot = this.world(col, row);
-    const wall = this.walls.create(spot.x, spot.y, "pillar");
+  
+    const wall = this.walls.create(
+      spot.x,
+      spot.y,
+      "dungeonTiles",
+      17,
+    );
+  
+    wall.setDisplaySize(MAZE.tile, MAZE.tile);
     wall.kind = "wall";
     wall.col = col;
     wall.row = row;
@@ -357,14 +394,27 @@ class Maze extends Phaser.Scene {
   placeAltar(col, row, floor) {
     const spot = this.world(col, row);
     this.altarCol = col; this.altarRow = row;
-    floor.fillStyle(0xb080d5,.06).fillCircle(spot.x,spot.y,130);
-    floor.lineStyle(2,0x715286).strokeCircle(spot.x,spot.y,53);
-    floor.lineStyle(1,0x604b76).strokeCircle(spot.x,spot.y,64);
-    floor.fillStyle(0x493657).fillRect(spot.x-24,spot.y-24,48,48);
-    floor.lineStyle(2,0xad83cf).strokeRect(spot.x-24,spot.y-24,48,48);
-    floor.fillStyle(0xb996da).fillTriangle(spot.x,spot.y-17,spot.x-12,spot.y+9,spot.x+12,spot.y+9);
+    const altar = this.add.graphics().setDepth(1);
+
+    // Red altar glow and circles
+    altar.fillStyle(0xff3333, 0.06).fillCircle(spot.x, spot.y, 130);
+    altar.lineStyle(2, 0xff3333).strokeCircle(spot.x, spot.y, 53);
+    altar.lineStyle(1, 0xcc2222).strokeCircle(spot.x, spot.y, 64);
+
+    // Red altar base
+    altar.fillStyle(0x661111).fillRect(spot.x - 24, spot.y - 24, 48, 48);
+    altar.lineStyle(2, 0xff3333).strokeRect(spot.x - 24, spot.y - 24, 48, 48);
+
+    // Tile sprite 17.o
+    this.add.image(spot.x, spot.y, "dungeonTiles", 16 * 17 + 14)
+      .setDisplaySize(48, 48)
+      .setDepth(2);
+
     this.altarLabel = this.add.text(spot.x, spot.y + 76, "THE ALTAR", {
-      fontFamily:"monospace",fontSize:"11px",color:"#bb9ad5",letterSpacing:2
+      fontFamily: "monospace",
+      fontSize: "11px",
+      color: "#ff3333",
+      letterSpacing: 2
     }).setOrigin(.5).setDepth(2);
   }
   collectCenterTiles() {
@@ -427,12 +477,25 @@ class Maze extends Phaser.Scene {
   }
   aimAt(pointer) {
     const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-    this.aim = Phaser.Math.Angle.Between(this.player.x, this.player.y, point.x, point.y);
+
+    this.aim = Phaser.Math.Angle.Between(
+        this.player.x,
+        this.player.y,
+        point.x,
+        point.y
+    );
+
+    this.player.setFlipX(point.x > this.player.x);
   }
 
   spawnChest(col, row) {
     const spot = this.world(col,row);
-    const chest = this.chests.create(spot.x,spot.y,"chest").setDepth(2);
+    const chest = this.chests.create(
+      spot.x,
+      spot.y,
+      "dungeonTiles",
+      289
+    ).setDepth(2).setDisplaySize(48, 48);
     Object.assign(chest,{kind:"chest",col,row,hp:MAZE.chestHp,maxHp:MAZE.chestHp});
     chest.body.setSize(40,28); chest.refreshBody();
     if (!this.chestTiles.some(t=>t.col===col&&t.row===row)) this.chestTiles.push({col,row});
@@ -472,7 +535,9 @@ class Maze extends Phaser.Scene {
       const tile=Phaser.Utils.Array.GetRandom(tiles.length?tiles:this.edgeTiles);
       ({x,y}=this.world(tile.col,tile.row));
     }
-    const goblin=this.goblins.create(x,y,"goblin").setDepth(4);
+    const goblin=this.goblins.create(x,y,"monsterSprites",2)
+      .setDepth(4)
+      .setDisplaySize(48,48);
     Object.assign(goblin,{kind:"goblin",hp:4,maxHp:4,carried:0,nextRepath:0,step:null,nextChestHit:0,stunnedUntil:0});
     goblin.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
     goblin.marker=this.add.text(x,y-27,"● TO ALTAR",{
@@ -486,7 +551,9 @@ class Maze extends Phaser.Scene {
       const tile=Phaser.Utils.Array.GetRandom(this.edgeTiles);
       ({x,y}=this.world(tile.col,tile.row));
     }
-    const skeleton=this.skeletons.create(x,y,"skeleton").setDepth(4);
+    const skeleton=this.skeletons.create(x,y,"monsterSprites",68)
+      .setDepth(4)
+      .setDisplaySize(48,48);
     Object.assign(skeleton,{kind:"skeleton",hp:4,maxHp:4,nextRepath:0,step:null,
       nextShot:this.playTime+MAZE.skeletonWindup+1600,stunnedUntil:0});
     skeleton.setCircle(12,6,6).setCollideWorldBounds(true).setBounce(0);
@@ -610,10 +677,15 @@ class Maze extends Phaser.Scene {
   summonKing(reason = "time") {
     if(this.king&&this.king.active)return this.king;
     const spot=this.world(this.altarCol,this.altarRow);
-    const king=this.kings.create(spot.x,spot.y,"king").setDepth(6);
+    const king=this.kings.create(
+      spot.x,
+      spot.y-24,
+      "monsterSprites",
+      5
+    ).setDepth(6).setDisplaySize(112, 112);
     const hp=reason==="offering"?28:reason==="ritual"?52:MAZE.kingHp;
     Object.assign(king,{kind:"king",hp,maxHp:hp,state:"recover",
-      stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y,
+      stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y-24,
       reason,stunUntil:0,dashUntil:0});
     king.setCollideWorldBounds(true).setBounce(0);
     king.body.setSize(52,58).setOffset(14,27);
@@ -965,7 +1037,7 @@ class Maze extends Phaser.Scene {
     const x=Number(this.keys.right.isDown||this.cursors.right.isDown)-Number(this.keys.left.isDown||this.cursors.left.isDown);
     const y=Number(this.keys.down.isDown||this.cursors.down.isDown)-Number(this.keys.up.isDown||this.cursors.up.isDown);
     const vector=new Phaser.Math.Vector2(x,y).normalize().scale(MAZE.speed);
-    this.player.setVelocity(vector.x,vector.y).setFlipX(Math.cos(this.aim)<0);
+    this.player.setVelocity(vector.x,vector.y);
     if((x||y)&&(!this.pointerAim||this.keys.space.isDown))this.aim=Math.atan2(y,x);
     this.playerLabel.setPosition(this.player.x,this.player.y-35);
     if(this.playTime>=this.invulnerableUntil)this.player.clearTint().setAlpha(1);
