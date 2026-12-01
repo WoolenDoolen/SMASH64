@@ -193,6 +193,15 @@ function run(game,scene,win){
   fresh();place(scene.player,4,9);const p=at(6,9),s=scene.spawnSkeleton(p.x,p.y);
   s.nextShot=0;scene.updateSkeletons();assert(scene.enemyShots.countActive()===0);
  });
+ check("archers can round chest-blocked corners and land a shot",()=>{
+  for(const [archerCol,playerCol] of [[2,4],[22,20]]){
+   fresh();place(scene.player,playerCol,12);
+   const start=at(archerCol,9),archer=scene.spawnSkeleton(start.x,start.y);
+   for(let i=0;i<480&&scene.health===100;i++)step();
+   assert(archer.y>start.y+32,"Archer jammed behind the chest in column "+archerCol);
+   assert(scene.health===100-M.skeletonArrowDamage,"No arrow reached the player around the corner");
+  }
+ });
  check("chests defer respawning under the player",()=>{
   fresh();const c=scene.chestAt(10,8);scene.destroyChest(c);const due=scene.respawns[0].at;
   place(scene.player,10,8);scene.playTime=due;scene.updateRespawns();assert(!scene.chestAt(10,8));
