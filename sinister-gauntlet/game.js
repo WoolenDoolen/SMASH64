@@ -31,8 +31,10 @@ const SHEETS = {
   rogues: { player: [0, 1, 6, 1, 22, 30] },
   monsters: {
     goblin: [2, 0, 6, 13, 16, 16],
-    skeleton: [0, 4, 4, 3, 22, 28],
-    king: [5, 0, 8, 15, 16, 16]
+    goblinBow: [5, 0, 8, 15, 15, 16],
+    skeletonSword: [0, 4, 4, 3, 21, 27],
+    skeletonBow: [1, 4, 6, 2, 20, 29],
+    king: [4, 0, 1, 1, 26, 31]
   },
   items: { coin: [0, 24, 13, 16, 6, 6], potion: [4, 19, 11, 9, 10, 16] }
 };
@@ -481,10 +483,10 @@ class Maze extends Phaser.Scene {
       if (!spot) return null;
       ({ x, y } = spot);
     }
-    const skeleton = this.skeletons.create(x, y, "monsters", "skeleton").setDepth(4).setScale(TILE_SCALE * 0.875);
+    const skeleton = this.skeletons.create(x, y, "monsters", "skeletonBow").setDepth(4).setScale(TILE_SCALE * 0.875);
     Object.assign(skeleton,{kind:"skeleton",hp:4,maxHp:4,nextRepath:0,step:null,
       nextShot:this.playTime+MAZE.skeletonWindup+1600,stunnedUntil:0});
-    skeleton.setCircle(6, 5, 8).setCollideWorldBounds(true).setBounce(0);
+    skeleton.setCircle(6, 4, 8.5).setCollideWorldBounds(true).setBounce(0);
     return skeleton;
   }
   collectPlayer(coin) {
@@ -605,13 +607,14 @@ class Maze extends Phaser.Scene {
     if(this.king&&this.king.active)return this.king;
     const spot=this.world(this.altarCol,this.altarRow);
     const king = this.kings.create(spot.x, spot.y, "monsters", "king")
-      .setDepth(6).setScale(TILE_SCALE * 3);
+      .setDepth(6).setScale(TILE_SCALE * 1.5);
     const hp=reason==="offering"?28:reason==="ritual"?52:MAZE.kingHp;
     Object.assign(king,{kind:"king",hp,maxHp:hp,state:"recover",
       stateUntil:this.playTime+1800,charging:false,lockX:spot.x,lockY:spot.y,
       reason,stunUntil:0,dashUntil:0});
     king.setCollideWorldBounds(true).setBounce(0);
-    king.body.setSize(10, 10);
+    // Preserve the original 60 × 60 world-space collision box with the larger source art.
+    king.body.setSize(20, 20);
     this.king=king;this.kingSummoned=true;this.pendingKing=null;
     this.banner("THE KING HAS RISEN",reason==="offering"?"Your offering weakened him. Dodge the charge, then strike.":"Dodge the charge. Strike while he recovers.",1600,"BOSS ENCOUNTER");
     this.notice("The King locks his charge direction. Step aside, then attack during recovery.",6500);

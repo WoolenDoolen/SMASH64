@@ -47,6 +47,22 @@ function run(game,scene,win){
   for(const tile of scene.edgeTiles)
    assert(scene.nextStep(tile.col,tile.row,scene.altarCol,scene.altarRow),"Disconnected spawn");
  });
+ check("enemy variants use the correct cells of the original monster sheet",()=>{
+  fresh();
+  const texture=scene.textures.get("monsters");
+  const expected={goblin:[2,0],goblinBow:[5,0],skeletonSword:[0,4],skeletonBow:[1,4],king:[4,0]};
+  for(const [name,[col,row]] of Object.entries(expected)){
+   assert(texture.has(name),"Missing frame "+name);
+   const f=texture.get(name);
+   assert(Math.floor(f.cutX/32)===col&&Math.floor(f.cutY/32)===row,"Wrong atlas cell for "+name);
+  }
+  const p=at(12,9),g=scene.spawnGoblin(p.x-64,p.y),s=scene.spawnSkeleton(p.x+64,p.y),k=scene.summonKing();
+  assert(g.frame.name==="goblin","Loot goblin should retain its normal art");
+  assert(s.frame.name==="skeletonBow","Ranged skeleton must use bow art");
+  assert(k.frame.name==="king","Boss must use King art");
+  k.body.updateFromGameObject();
+  assert(Math.abs(k.body.width-60)<1&&Math.abs(k.body.height-60)<1,"King collision size changed");
+ });
  check("spawned sprites contain visible art and their bodies fit the artwork",()=>{
   fresh();
   scene.nextGoblin=scene.nextSkeleton=0;
