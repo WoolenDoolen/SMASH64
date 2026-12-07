@@ -25,7 +25,7 @@ function run(game,scene,win){
  const fresh=()=>{
   game.scene.stop("Maze");game.scene.start("Maze");scene=game.scene.getScene("Maze");
   delete scene.updateGoblins;
-  game.registry.set("muted",true);scene.begin();scene.nextGoblin=1e9;scene.nextSkeleton=1e9;
+  game.registry.set("muted",true);scene.begin();scene.nextGoblin=1e9;scene.nextArcher=1e9;
   return scene;
  };
  const step=(frames=1)=>{
@@ -46,6 +46,10 @@ function run(game,scene,win){
    assert(scene.nextStep(scene.altarCol,scene.altarRow,chest.col,chest.row),"Unreachable chest "+chest.col+","+chest.row);
   for(const tile of scene.edgeTiles)
    assert(scene.nextStep(tile.col,tile.row,scene.altarCol,scene.altarRow),"Disconnected spawn");
+  for(let row=0;row<scene.rows;row++)for(let col=0;col<scene.cols;col++){
+   if(scene.grid[row][col]!==".")continue;
+   assert(scene.nextStep(col,row,scene.altarCol,scene.altarRow,true),"Closed chests block "+col+","+row);
+  }
  });
  check("enemy variants use the correct cells of the original monster sheet",()=>{
   fresh();
@@ -56,22 +60,36 @@ function run(game,scene,win){
    const f=texture.get(name);
    assert(Math.floor(f.cutX/32)===col&&Math.floor(f.cutY/32)===row,"Wrong atlas cell for "+name);
   }
-  const p=at(12,9),g=scene.spawnGoblin(p.x-64,p.y),s=scene.spawnSkeleton(p.x+64,p.y),k=scene.summonKing();
+  const p=at(12,9),g=scene.spawnGoblin(p.x-64,p.y),s=scene.spawnArcher(p.x+64,p.y),k=scene.summonKing();
   assert(g.frame.name==="goblin","Loot goblin should retain its normal art");
   assert(s.frame.name==="skeletonBow","Ranged skeleton must use bow art");
   assert(k.frame.name==="king","Boss must use King art");
   k.body.updateFromGameObject();
   assert(Math.abs(k.body.width-60)<1&&Math.abs(k.body.height-60)<1,"King collision size changed");
  });
+ check("both ranged spawns carry bows and shoot through a clear lane",()=>{
+  fresh();place(scene.player,12,9);
+  for(const frameName of ["skeletonBow","goblinBow"]){
+   scene.nextArcher=scene.playTime;
+   scene.spawnActors();
+   const archer=scene.archers.getChildren()[0];
+   assert(archer.frame.name===frameName,"Unexpected ranged spawn "+archer.frame.name);
+   place(archer,14,9);archer.nextShot=scene.playTime;
+   scene.updateArchers();assert(scene.enemyShots.countActive()===1,"No shot from "+frameName);
+   const health=scene.health;
+   archer.destroy();step(65);
+   assert(scene.health===health-M.archerArrowDamage,"Arrow failed to hit for "+frameName);
+  }
+ });
  check("spawned sprites contain visible art and their bodies fit the artwork",()=>{
   fresh();
-  scene.nextGoblin=scene.nextSkeleton=0;
+  scene.nextGoblin=scene.nextArcher=0;
   scene.spawnActors();
   const king=scene.summonKing();
   for(const chest of scene.chests.getChildren().slice(0,3))scene.destroyChest(chest);
   const samples=[
-   scene.player,scene.goblins.getChildren()[0],scene.skeletons.getChildren()[0],king,
-   scene.chests.getChildren()[0],scene.coins.getChildren()[0],scene.heals.getChildren()[0]
+   scene.player,scene.goblins.getChildren()[0],scene.archers.getChildren()[0],king,
+   scene.chests.getChildren()[0],scene.coins.getChildren()[0],scene.heals.getChildren()[0],scene.spawnArcher()
   ];
   const ctx=win.document.createElement("canvas").getContext("2d",{willReadFrequently:true});
   for(const sprite of samples){
@@ -107,9 +125,9 @@ function run(game,scene,win){
   scene.edgeTiles=[{col:chest.col,row:chest.row},{col:2,row:2}];
   const free=at(2,2),g=scene.spawnGoblin();
   assert(g && g.x===free.x && g.y===free.y,"Goblin spawned on chest");
-  assert(!scene.spawnSkeleton(),"Skeleton spawned on an occupied tile");
+  assert(!scene.spawnArcher(),"Skeleton spawned on an occupied tile");
   g.destroy();
-  const archer=scene.spawnSkeleton();
+  const archer=scene.spawnArcher();
   assert(archer && archer.x===free.x && archer.y===free.y,"Freed tile was not reused");
  });
  check("normalized movement and wall collision",()=>{
@@ -173,11 +191,13 @@ function run(game,scene,win){
   scene.playTime=64501;scene.updateProgression();assert(scene.king&&scene.king.hp===52);
  });
  check("offering needs location, gold and time; it creates a weaker King",()=>{
-  fresh();scene.gold=18;scene.playTime=61000;place(scene.player,3,3);
-  assert(!scene.tryOffering()&&scene.gold===18);
+  fresh();scene.gold=M.offer;scene.playTime=61000;place(scene.player,3,3);
+  assert(!scene.tryOffering()&&scene.gold===M.offer);
   place(scene.player,scene.altarCol,scene.altarRow);scene.playTime=59000;
-  assert(!scene.tryOffering()&&scene.gold===18);
-  scene.playTime=61000;assert(scene.tryOffering()&&scene.gold===0&&scene.pendingKing.reason==="offering");
+  assert(!scene.tryOffering()&&scene.gold===M.offer);
+  scene.playTime=61000;scene.gold=M.offer-1;assert(!scene.tryOffering());
+  assert(win.document.getElementById("message").textContent.includes(M.offer+" gold"));
+  scene.gold++;assert(scene.tryOffering()&&scene.gold===0&&scene.pendingKing.reason==="offering");
   scene.playTime+=4501;scene.updateProgression();assert(scene.king.hp===28);
  });
  check("timer guarantees boss even if player denies every offering",()=>{
@@ -192,30 +212,30 @@ function run(game,scene,win){
   scene.playTime=k.dashUntil+1;scene.updateKing();assert(k.state==="recover"&&!k.charging&&k.body.velocity.length()===0);
  });
  check("king opens interior walls, keeps boundary, and melee is free",()=>{
-  fresh();scene.summonKing();const k=scene.king,wall=scene.wallAt(17,9),edge=scene.wallAt(0,0);
+  fresh();scene.summonKing();const k=scene.king,wall=scene.wallAt(15,7),edge=scene.wallAt(0,0);
   k.charging=true;scene.kingBreakWall(k,wall);scene.kingBreakWall(k,edge);
-  assert(!wall.active&&scene.grid[9][17]==="."&&edge.active);
+  assert(!wall.active&&scene.grid[7][15]==="."&&edge.active);
   scene.damageKing(k,2);assert(scene.gold===0&&k.hp===38);
  });
  check("red arrow damages player without destroying movement; invulnerability works",()=>{
-  fresh();place(scene.player,12,9);const p=at(14,9),s=scene.spawnSkeleton(p.x,p.y);
-  scene.shootSkeletonArrow(s);scene.skeletons.clear(true,true);step(45);
+  fresh();place(scene.player,12,9);const p=at(14,9),s=scene.spawnArcher(p.x,p.y);
+  scene.shootArcherArrow(s);scene.archers.clear(true,true);step(45);
   assert(scene.player.active&&scene.player.body&&scene.health===91,"Player/projectile regression");
   scene.hurtPlayer(9);assert(scene.health===91);
   const x=scene.player.x;scene.keys.left.isDown=true;step(5);scene.keys.left.isDown=false;
   assert(scene.player.x<x);
  });
  check("skeleton line of sight blocks shooting through walls",()=>{
-  fresh();place(scene.player,4,9);const p=at(6,9),s=scene.spawnSkeleton(p.x,p.y);
-  s.nextShot=0;scene.updateSkeletons();assert(scene.enemyShots.countActive()===0);
+  fresh();place(scene.player,4,9);const p=at(6,9),s=scene.spawnArcher(p.x,p.y);
+  s.nextShot=0;scene.updateArchers();assert(scene.enemyShots.countActive()===0);
  });
  check("archers can round chest-blocked corners and land a shot",()=>{
   for(const [archerCol,playerCol] of [[2,4],[22,20]]){
    fresh();place(scene.player,playerCol,12);
-   const start=at(archerCol,9),archer=scene.spawnSkeleton(start.x,start.y);
+   const start=at(archerCol,9),archer=scene.spawnArcher(start.x,start.y);
    for(let i=0;i<480&&scene.health===100;i++)step();
    assert(archer.y>start.y+32,"Archer jammed behind the chest in column "+archerCol);
-   assert(scene.health===100-M.skeletonArrowDamage,"No arrow reached the player around the corner");
+   assert(scene.health===100-M.archerArrowDamage,"No arrow reached the player around the corner");
   }
  });
  check("chests defer respawning under the player",()=>{
@@ -226,6 +246,20 @@ function run(game,scene,win){
  check("pause freezes run and countdown",()=>{
   fresh();scene.togglePause();const t=scene.playTime;step(8);
   assert(scene.playTime===t&&scene.physics.world.isPaused);scene.togglePause();step();assert(scene.playTime>t);
+ });
+ check("the King voice follows mute, pause, and scene shutdown",()=>{
+  fresh();
+  const clip=scene.kingSpawnSound, sound=win.document.getElementById("sound");
+  // Simulate active playback without requiring an audio device or autoplay permission.
+  let playing=false;
+  Object.defineProperty(clip,"paused",{get:()=>!playing});
+  clip.play=()=>{playing=true;return Promise.resolve()};
+  clip.pause=()=>{playing=false};
+  sound.click();scene.summonKing();assert(playing&&!clip.muted,"Missing King voice");
+  sound.click();assert(clip.muted,"Mute left the voice audible");
+  scene.togglePause();assert(!playing,"Voice continued while paused");
+  scene.togglePause();assert(playing&&clip.muted,"Voice resumed with wrong mute state");
+  fresh();assert(!playing,"Voice continued across a restart");
  });
  check("victory, fatal damage and restart remain functional",()=>{
   fresh();scene.summonKing();scene.damageKing(scene.king,99);
@@ -253,10 +287,10 @@ function run(game,scene,win){
  // Leave a representative, deterministic view for the screenshot mode.
  fresh();
  if(new URLSearchParams(location.search).has("preview")){
-  scene.goblins.clear(true,true);scene.skeletons.clear(true,true);scene.nextGoblin=1e9;scene.nextSkeleton=1e9;
+  scene.goblins.clear(true,true);scene.archers.clear(true,true);scene.nextGoblin=1e9;scene.nextArcher=1e9;
   place(scene.player,12,10);scene.gold=12;scene.playTime=72000;scene.altarGold=4;
   let p=at(10,8),g=scene.spawnGoblin(p.x,p.y+30);g.carried=1;g.marker.setVisible(true);
-  p=at(14,9);scene.spawnSkeleton(p.x,p.y);
+  p=at(14,9);scene.spawnArcher(p.x,p.y);
   if(new URLSearchParams(location.search).has("boss"))scene.summonKing("offering");
   scene.drawBars();scene.drawMinimap();scene.refreshHud();
   document.querySelector("h1").hidden=true;results.hidden=true;document.body.style.margin="0";

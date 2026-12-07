@@ -28,25 +28,27 @@
   
   .weapon .weapon-icon {
     display: block;
-    flex: 0 0 32px;
-    width: 32px;
-    height: 32px;
+    font-size: 32px;
+    flex: 0 0 1em;
+    width: 1em;
+    height: 1em;
     margin-left: 9px;
     background-image: url("assets/items.png");
+    background-size: 11em 26em;
     background-repeat: no-repeat;
     image-rendering: pixelated;
   }
   
   .weapon .sword-icon {
-    background-position: -96px 0;
+    background-position: -3em 0;
   }
   
   .weapon .axe-icon {
-    background-position: -32px -96px;
+    background-position: -1em -3em;
   }
   
   .weapon .bow-icon {
-    background-position: -96px -288px;
+    background-position: -3em -9em;
   }
   
   .weapon > span:not(.weapon-icon) {
@@ -63,9 +65,9 @@
   .weapon small {
     font-size: 10px;
     color: #a09aab;
-  }weapon small{font-size:10px;color:#a09aab}.weapon.selected{border-color:var(--gold);background:#282720}.weapon.selected .weapon-icon {
+  }.weapon.selected{border-color:var(--gold);background:#282720}.weapon.selected .weapon-icon {
     filter: drop-shadow(0 0 3px var(--gold));
   }.weapon.selected strong{color:#f4daa2}.ready{min-width:115px;flex:1;max-width:170px}.ready>span{font:10px ui-monospace,monospace;letter-spacing:1px;color:var(--teal);display:block;margin-bottom:8px}.ready .meter{height:3px}.control-note{margin-left:auto;display:flex;flex-direction:column;gap:8px;font-size:11px;color:#a9a5b4}.control-note kbd{font-size:9px;margin-right:5px}body.low-health #health{color:var(--red)}body.low-health #health-fill{background:var(--red)}body.low-health #game-wrap{border-color:#a15360}#load-error{padding:20px;color:var(--red)}
-@media(min-width:1450px){.cabinet{max-width:1400px}.masthead{min-height:90px}.loadout{padding:20px 0}}@media(max-width:950px){.cabinet{padding:0 12px}.dashboard{gap:16px;padding:12px}.gold-stat{padding-left:16px;min-width:100px}.weapon{min-width:140px;padding:9px}.weapon svg{width:20px;margin-left:8px}.control-note{display:none}.objective{max-width:calc(100% - 180px);font-size:11px}.map-key{display:none}.masthead{min-height:70px}h1{font-size:15px;letter-spacing:2px}.edition{font-size:9px;letter-spacing:1.6px}}@media(max-width:620px){.cabinet{padding:0 6px}.crest{display:none}.masthead{gap:5px;min-height:64px}.session{gap:4px}.session button{font-size:10px;padding:6px}.session kbd,#clock{display:none}h1{font-size:12px;letter-spacing:1px}.edition{font-size:8px;letter-spacing:1px}.dashboard{gap:12px}.stat-line span,.stat-label{font-size:8px;letter-spacing:.7px}.gold-stat{min-width:70px;padding-left:10px}.gold-stat strong,.awakening strong{font-size:18px}.stat-line strong{font-size:11px}.health-stat{width:23%}.awakening{display:none}#game{min-height:390px;max-height:none}.objective{left:8px;top:8px;max-width:calc(100% - 145px);padding:6px;font-size:10px}.weapon-slots{width:100%;gap:5px}.weapon{min-width:0;flex:1;padding:9px 5px;gap:4px}.weapon svg{width:20px;margin-left:8px}.weapon strong{font-size:11px}.weapon small{font-size:8px}.ready{display:none}.loadout{padding:10px 0}#panel{padding:22px}#boss-health{left:15%;right:15%;top:65px}#message{font-size:10px}#interact{font-size:11px;white-space:normal;width:85%}}
+@media(min-width:1450px){.cabinet{max-width:1400px}.masthead{min-height:90px}.loadout{padding:20px 0}}@media(max-width:950px){.cabinet{padding:0 12px}.dashboard{gap:16px;padding:12px}.gold-stat{padding-left:16px;min-width:100px}.weapon{min-width:140px;padding:9px}.weapon .weapon-icon{font-size:24px;margin-left:8px}.control-note{display:none}.objective{max-width:calc(100% - 180px);font-size:11px}.map-key{display:none}.masthead{min-height:70px}h1{font-size:15px;letter-spacing:2px}.edition{font-size:9px;letter-spacing:1.6px}}@media(max-width:620px){.cabinet{padding:0 6px}.crest{display:none}.masthead{gap:5px;min-height:64px}.session{gap:4px}.session button{font-size:10px;padding:6px}.session kbd,#clock{display:none}h1{font-size:12px;letter-spacing:1px}.edition{font-size:8px;letter-spacing:1px}.dashboard{gap:12px}.stat-line span,.stat-label{font-size:8px;letter-spacing:.7px}.gold-stat{min-width:70px;padding-left:10px}.gold-stat strong,.awakening strong{font-size:18px}.stat-line strong{font-size:11px}.health-stat{width:23%}.awakening{display:none}#game{min-height:390px;max-height:none}.objective{left:8px;top:8px;max-width:calc(100% - 145px);padding:6px;font-size:10px}.weapon-slots{width:100%;gap:5px}.weapon{min-width:0;flex:1;padding:9px 5px;gap:4px}.weapon .weapon-icon{font-size:20px;margin-left:6px}.weapon strong{font-size:11px}.weapon small{font-size:8px}.ready{display:none}.loadout{padding:10px 0}#panel{padding:22px}#boss-health{left:15%;right:15%;top:65px}#message{font-size:10px}#interact{font-size:11px;white-space:normal;width:85%}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}#overlay{backdrop-filter:none}}
 @media(max-height:800px) and (min-width:621px){#panel{padding:22px 30px}h2{font-size:32px;margin:12px 0}#overlay-copy p{margin:8px 0;font-size:13px}.start-controls{margin:16px 0}.panel-foot{margin:10px 0 0}}

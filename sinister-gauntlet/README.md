@@ -1,6 +1,6 @@
 # Sinister Gauntlet — Prototype 03: The Altar Run
 
-A browser prototype combining the first build's sword, axe and gold bow with the second build's maze, treasure-hauling goblins, skeleton archers and wall-smashing Goblin King.
+A browser prototype combining the first build's sword, axe and gold bow with the second build's maze, treasure-hauling goblins, goblin and skeleton archers and wall-smashing Goblin King.
 
 **Design question:** Can players understand the treasure race and choose between exploring, intercepting carriers and preparing for the King when combat and enemy intent are readable?
 
@@ -25,7 +25,7 @@ The repository's existing GitHub Pages workflow publishes this folder when chang
 - Hold left click: aim toward the cursor and repeat attacks at the weapon's actual recovery rate.
 - Hold Space: repeat attacks; moving while holding Space sets your facing direction for keyboard play.
 - 1 / 2 / 3 or weapon buttons: sword / axe / gold bow.
-- E near the central purple altar: offer 18 gold after 1:00 to challenge a weaker King.
+- E near the central altar: offer 30 gold after 1:00 to challenge a weaker King.
 - P / Escape or Pause: pause and resume. Switching away also pauses the run.
 - R / Restart: start over. Sound can be muted.
 
@@ -41,7 +41,7 @@ The King stays dormant until at least 1:00. An offering summons a weakened King 
 | Attacks and cooldowns were hard to recognize | Visible sweeps, hit flashes, damage numbers, short sound cues, a recovery ring and a weapon recovery bar distinguish attacking, hitting and waiting. Weapon switching preserves recovery. |
 | Health was easy to miss | Persistent numeric health and a health bar, damage flashes, invulnerability flicker and a low-health color change. Potions restore health. |
 | Players could not tell what goblins did | Carriers display “TO ALTAR”; the minimap highlights them; deliveries visibly increase a shared ritual meter. |
-| Goblins were too fast | Carriers move at 115 versus the player's 235. Enemies start gradually, and skeletons telegraph shots through clear sightlines. |
+| Goblins were too fast | Carriers move at 115 versus the player's 235. Enemies start gradually, and archers telegraph shots through clear sightlines. |
 | Boss appeared unexpectedly | A persistent awakening countdown, a large advance warning, a fixed altar spawn and a charge telegraph. The arrival banner clears before the first charge. |
 | Exploration and pacing were uneven | No starting allowance or scattered passive gold. Ten chest locations supply four coins each, with a 26-second respawn. The altar's first minute gives room to explore and intercept carriers. |
 | Goal screen was overloaded | One treasure goal, one enemy threat, and movement / attack / weapon controls. Contextual altar instructions appear in play. |

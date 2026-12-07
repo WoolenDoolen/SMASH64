@@ -2,13 +2,13 @@
 "use strict";
 
 const MAZE = {
-  tile: 64, speed: 235, goblinSpeed: 115, skeletonSpeed: 82,
+  tile: 64, speed: 235, goblinSpeed: 115, archerSpeed: 82,
   goal: 10, offer: 30, earliestKing: 60000, awakenAt: 110000,
   goblinCap: 5, goblinInterval: 4500, goblinChestDamage: 1,
   goblinChestCooldown: 1100, chestHp: 4, chestRespawn: 26000,
-  skeletonCap: 3, skeletonInterval: 10000, skeletonWindup: 800,
-  skeletonArrowWidth: 18, skeletonArrowHeight: 8,
-  skeletonReload: 3100, skeletonArrowSpeed: 190, skeletonArrowDamage: 9,
+  archerCap: 3, archerInterval: 10000, archerWindup: 800,
+  archerArrowWidth: 18, archerArrowHeight: 8,
+  archerReload: 3100, archerArrowSpeed: 190, archerArrowDamage: 9,
   kingHp: 40, kingDamage: 18, kingSpeed: 340, kingDash: 280,
   kingStun: 1900, kingWindup: 950, repath: 350, invulnerable: 800,
   weapons: [
@@ -24,7 +24,8 @@ const ART_CELL = 32;
 const TILE_SCALE = MAZE.tile / ART_CELL;
 const SHEETS = {
   tiles: {
-    floor: [0, 0], wall: [0, 1], wallFace: [1, 1],
+    floor: [0, 6], looseStone: [2, 6], cryptFloor: [0, 15], bones: [2, 15],
+    wall: [0, 1], wallFace: [1, 1], brick: [0, 2], brickFace: [1, 2],
     slateA: [1, 12], slateB: [2, 12], slateC: [3, 12],
     altar: [14, 16], chest: [0, 17, 4, 6, 24, 20]
   },
@@ -44,21 +45,21 @@ const ALTAR_FLOORS = ["slateA", "slateB", "slateC"];
 const MAZE_ROWS = [
   "#########################",
   "#########################",
-  "##....####..C..####....##",
-  "##.C..##.......####..C.##",
-  "##.....#.#########.....##",
-  "#####..#.....#####..#####",
-  "##.......###.###.......##",
-  "##.#####.#.....#.#####.##",
-  "##...##........#.###...##",
-  "##.C.##.....A....###.C.##",
-  "##...##.##........##...##",
-  "####.##.##.....##.##.####",
-  "##......####.####....####",
-  "##.#########.....###...##",
-  "##....##...###...##....##",
-  "##.C..##.#.......##..C.##",
-  "##.......#..C..#.......##",
+  "##.....###..C..###.....##",
+  "##..C..###.....###..C..##",
+  "##.....................##",
+  "##.....####...####.....##",
+  "##.###.##.......##.###.##",
+  "##.###.#.#.....#.#.###.##",
+  "##...#....C........#...##",
+  "##.C.#......A......#.C.##",
+  "##...###......C..###...##",
+  "####.#...#.....#...#.####",
+  "####.#.##.......##.#.####",
+  "##......####.####......##",
+  "##...#..##.....##..#...##",
+  "##.C.................C.##",
+  "##......##..C..##......##",
   "#########################",
   "#########################"
 ];
@@ -112,22 +113,25 @@ class Maze extends Phaser.Scene {
     this.drawBars();
     this.drawMinimap();
     this.showHowTo();
+    this.kingSpawnSound = new Audio("assets/message.wav");
+    this.kingSpawnSound.volume = 0.7;
+    this.kingSpawnSound.muted = !!this.game.registry.get("muted");
+    this.resumeKingVoice = false;
     this.events.once("shutdown", () => {
+      this.kingSpawnSound.pause();
       this.scale.off("resize", this.resizeHandler);
       window.removeEventListener("blur", this.blurHandler);
       document.removeEventListener("visibilitychange", this.visibilityHandler);
       this.input.keyboard.removeAllListeners();
       this.input.removeAllListeners();
     });
-    this.kingSpawnSound = new Audio("assets/message.wav");
-    this.kingSpawnSound.volume = 0.7;
   }
   prepareRun() {
     Object.assign(this, {
       started: false, ended: false, pausedGame: false, health: 100, gold: 0,
       altarGold: 0, kingSummoned: false, aim: -Math.PI / 2, nextAttack: 0,
       weaponIndex: 0, invulnerableUntil: 0, playTime: 0, nextGoblin: 3000,
-      nextSkeleton: 5000, king: null, pendingKing: null, respawns: [],
+      nextArcher: 5000, nextArcherFrame: "skeletonBow", king: null, pendingKing: null, respawns: [],
       messageUntil: 0, effectUntil: 0, bannerUntil: 0, kills: 0, chestsOpened: 0,
       intercepted: 0, tutorialCarrier: false, pointerAim: false, ritualWarned: false,
       lastAttack: null, actionCooldown: 340, warningShown: false
@@ -151,7 +155,7 @@ class Maze extends Phaser.Scene {
     this.coins = this.physics.add.staticGroup();
     this.heals = this.physics.add.staticGroup();
     this.goblins = this.physics.add.group();
-    this.skeletons = this.physics.add.group();
+    this.archers = this.physics.add.group();
     this.enemyShots = this.physics.add.group();
     this.playerShots = this.physics.add.group();
     this.kings = this.physics.add.group();
@@ -167,7 +171,7 @@ class Maze extends Phaser.Scene {
     }).setOrigin(.5).setDepth(10);
   }
   bindPhysics() {
-    for (const actor of [this.player, this.goblins, this.skeletons]) {
+    for (const actor of [this.player, this.goblins, this.archers]) {
       this.physics.add.collider(actor, this.walls);
       this.physics.add.collider(actor, this.chests);
     }
@@ -180,11 +184,11 @@ class Maze extends Phaser.Scene {
       heal.destroy();
       this.tone(540, .1, "sine");
     });
-    for (const group of [this.goblins, this.skeletons])
+    for (const group of [this.goblins, this.archers])
       this.physics.add.overlap(this.player, group, () => this.hurtPlayer(6, "monster"));
     this.physics.add.overlap(this.player, this.enemyShots, (a, b) => this.enemyArrowHit(a, b, true));
     this.physics.add.collider(this.enemyShots, this.walls, shot => this.destroyShot(shot));
-    for (const group of [this.goblins, this.skeletons, this.chests, this.kings])
+    for (const group of [this.goblins, this.archers, this.chests, this.kings])
       this.physics.add.overlap(this.playerShots, group, (a, b) => this.arrowHit(a, b));
     this.physics.add.collider(this.playerShots, this.walls, shot => this.destroyShot(shot));
     this.physics.add.overlap(this.kings, this.walls, (a, b) => this.kingBreakWall(a, b));
@@ -211,7 +215,9 @@ class Maze extends Phaser.Scene {
     mazeUi.pause.onclick = () => this.togglePause();
     mazeUi.restart.onclick = () => this.restartRun();
     mazeUi.sound.onclick = () => {
-      this.game.registry.set("muted", !this.game.registry.get("muted"));
+      const muted = !this.game.registry.get("muted");
+      this.game.registry.set("muted", muted);
+      this.kingSpawnSound.muted = muted;
       this.initAudio();
       this.refreshHud();
     };
@@ -273,9 +279,10 @@ class Maze extends Phaser.Scene {
   }
   placeFloor(col, row) {
     const spot = this.world(col, row);
-    const frame = this.inAltarRoom(col, row)
-      ? ALTAR_FLOORS[(col + row + (col % 2) * (row % 2)) % ALTAR_FLOORS.length]
-      : "floor";
+    const accent = (col * 7 + row * 11 + col * row) % 5 === 1;
+    let frame = accent ? "looseStone" : "floor";
+    if (row >= 13) frame = accent ? "bones" : "cryptFloor";
+    if (this.inAltarRoom(col, row)) frame = ALTAR_FLOORS[(col + 2 * row) % ALTAR_FLOORS.length];
     this.add.image(spot.x, spot.y, "tiles", frame).setScale(TILE_SCALE).setDepth(0);
   }
   buildMap() {
@@ -286,14 +293,6 @@ class Maze extends Phaser.Scene {
         if (this.grid[row][col] !== "#") this.placeFloor(col, row);
         this.placeCell(col, row, floor);
       }
-    }
-    // Two approachable chests teach the loop before the outer maze.
-    for (const [col,row] of [[10,8],[14,10]]) {
-      if (this.grid[row][col] !== "#" && !this.chestAt(col,row)) this.spawnChest(col,row);
-    }
-    for (const [col,row] of [[3,3],[20,3],[3,15],[20,15]]) {
-      const p=this.world(col,row);
-      floor.fillStyle(0xecc979,.035).fillCircle(p.x,p.y,110);
     }
     this.collectCenterTiles();
   }
@@ -308,11 +307,16 @@ class Maze extends Phaser.Scene {
     if (cell === "C") this.spawnChest(col, row);
   }
 
+  wallFrame(col, row) {
+    const below = this.grid[row + 1];
+    const exposed = below && below[col] !== "#";
+    if (row <= 5) return exposed ? "brickFace" : "brick";
+    return exposed ? "wallFace" : "wall";
+  }
+
   placeWall(col, row) {
     const spot = this.world(col, row);
-    const below = this.grid[row + 1];
-    const frame = below && below[col] !== "#" ? "wallFace" : "wall";
-    const wall = this.walls.create(spot.x, spot.y, "tiles", frame).setScale(TILE_SCALE);
+    const wall = this.walls.create(spot.x, spot.y, "tiles", this.wallFrame(col, row)).setScale(TILE_SCALE);
     wall.kind = "wall";
     wall.col = col;
     wall.row = row;
@@ -395,9 +399,13 @@ class Maze extends Phaser.Scene {
     this.input.activePointer.isDown = false;
     this.input.keyboard.resetKeys();
     if (this.pausedGame) {
+      this.resumeKingVoice = !this.kingSpawnSound.paused;
+      this.kingSpawnSound.pause();
       this.physics.world.pause();
       this.showOverlay("Take a breath.", "The maze is paused. P or Escape also resumes your run.", "Resume run");
     } else {
+      if (this.resumeKingVoice) this.kingSpawnSound.play().catch(() => {});
+      this.resumeKingVoice = false;
       this.physics.world.resume();
       mazeUi.overlay.hidden = true;
       document.querySelector("canvas").focus();
@@ -452,7 +460,7 @@ class Maze extends Phaser.Scene {
     this.tone(160,.08,"triangle");
   }
   freeEdgeSpawn(minPlayerDistance) {
-    const actors = [this.player, ...this.goblins.getChildren(), ...this.skeletons.getChildren()];
+    const actors = [this.player, ...this.goblins.getChildren(), ...this.archers.getChildren()];
     if (this.king) actors.push(this.king);
     const open = this.edgeTiles.filter(({ col, row }) => {
       const spot = this.world(col, row);
@@ -479,24 +487,27 @@ class Maze extends Phaser.Scene {
     goblin.on("destroy",()=>{if(goblin.marker&&goblin.marker.active)goblin.marker.destroy();});
     return goblin;
   }
-  spawnSkeleton(x, y) {
+  spawnArcher(x, y) {
     if (x === undefined) {
       const spot = this.freeEdgeSpawn(MAZE.tile);
       if (!spot) return null;
       ({ x, y } = spot);
     }
-    const skeleton = this.skeletons.create(x, y, "monsters", "skeletonBow").setDepth(4).setScale(TILE_SCALE * 0.875);
-    Object.assign(skeleton,{kind:"skeleton",hp:4,maxHp:4,nextRepath:0,step:null,
-      nextShot:this.playTime+MAZE.skeletonWindup+1600,stunnedUntil:0});
-    skeleton.setCircle(6, 4, 8.5).setCollideWorldBounds(true).setBounce(0);
-    return skeleton;
+    const frame = this.nextArcherFrame;
+    this.nextArcherFrame = frame === "skeletonBow" ? "goblinBow" : "skeletonBow";
+    const archer = this.archers.create(x, y, "monsters", frame).setDepth(4);
+    archer.setScale(frame === "goblinBow" ? TILE_SCALE : TILE_SCALE * 0.875);
+    Object.assign(archer,{kind:"archer",hp:4,maxHp:4,nextRepath:0,step:null,
+      nextShot:this.playTime+MAZE.archerWindup+1600,stunnedUntil:0});
+    archer.setCircle(6, archer.width / 2 - 6, archer.height / 2 - 6).setCollideWorldBounds(true).setBounce(0);
+    return archer;
   }
   collectPlayer(coin) {
     if(!this.started||this.ended||this.pausedGame||!coin.active)return;
     coin.destroy();this.gold++;
     this.tone(640+(this.gold%4)*90,.035,"sine");
     if(this.gold===MAZE.offer&&!this.kingSummoned)
-      this.notice("18 gold! Return to the purple altar. E challenges a weaker King.",6000);
+      this.notice(`${MAZE.offer} gold! Return to the central altar. E challenges a weaker King.`,6000);
   }
   collectGoblin(a, b) {
     const goblin=a.kind==="goblin"?a:b,coin=goblin===a?b:a;
@@ -540,7 +551,7 @@ class Maze extends Phaser.Scene {
       return true;
     }
     for(const target of [...this.chests.getChildren(),...this.goblins.getChildren(),
-      ...this.skeletons.getChildren(),...this.kings.getChildren()]) {
+      ...this.archers.getChildren(),...this.kings.getChildren()]) {
       if(!target.active)continue;
       const distance=Phaser.Math.Distance.Between(this.player.x,this.player.y,target.x,target.y);
       const angle=Phaser.Math.Angle.Between(this.player.x,this.player.y,target.x,target.y);
@@ -567,8 +578,9 @@ class Maze extends Phaser.Scene {
   enemyArrowHit(a, b, hurtsPlayer) {
     const shot = a.kind === "enemy-arrow" ? a : b;
     if (!shot.active) return;
+    const source = shot.source;
     this.destroyShot(shot);
-    if (hurtsPlayer) this.hurtPlayer(MAZE.skeletonArrowDamage, "skeleton arrow");
+    if (hurtsPlayer) this.hurtPlayer(MAZE.archerArrowDamage, source);
   }
 
   damageMonster(target, amount) {
@@ -641,7 +653,7 @@ class Maze extends Phaser.Scene {
     this.grid[wall.row][wall.col]=".";
     this.placeFloor(wall.col, wall.row);
     const wallAbove = this.wallAt(wall.col, wall.row - 1);
-    if (wallAbove) wallAbove.setFrame("wallFace");
+    if (wallAbove) wallAbove.setFrame(this.wallFrame(wallAbove.col, wallAbove.row));
     this.floatText(wall.x,wall.y,"CRASH","#b4b7c8");
     wall.destroy();
     if(!reducedMotion)this.cameras.main.shake(70,.002);
@@ -692,7 +704,7 @@ class Maze extends Phaser.Scene {
 
   steer(actor, goalCol, goalRow, speed) {
     const here=this.tileOf(actor.x,actor.y);
-    const avoidChests = actor.kind === "skeleton";
+    const avoidChests = actor.kind === "archer";
     if (avoidChests && actor.step && this.chestAt(actor.step.col, actor.step.row)) actor.step = null;
     if(actor.step) {
       const p=this.world(actor.step.col,actor.step.row);
@@ -710,7 +722,9 @@ class Maze extends Phaser.Scene {
     const dx=p.x-actor.x,dy=p.y-actor.y;
     if(Math.abs(dx)>Math.abs(dy))actor.setVelocity(Math.sign(dx)*speed,0);
     else actor.setVelocity(0,Math.sign(dy)*speed);
-    actor.setFlipX(actor.body.velocity.x<0);
+    if (actor.body.velocity.x) {
+      actor.setFlipX(actor.kind === "archer" ? actor.body.velocity.x > 0 : actor.body.velocity.x < 0);
+    }
   }
   nearestIn(actor, sprites) {
     let best = null;
@@ -790,26 +804,27 @@ class Maze extends Phaser.Scene {
     this.steer(goblin, tile.col, tile.row, MAZE.goblinSpeed);
   }
 
-  shootSkeletonArrow(skeleton) {
-    const angle = Phaser.Math.Angle.Between(skeleton.x, skeleton.y, this.player.x, this.player.y);
+  shootArcherArrow(archer) {
+    const angle = Phaser.Math.Angle.Between(archer.x, archer.y, this.player.x, this.player.y);
     const shot = this.enemyShots.create(
-      skeleton.x + Math.cos(angle) * 30,
-      skeleton.y + Math.sin(angle) * 30,
+      archer.x + Math.cos(angle) * 30,
+      archer.y + Math.sin(angle) * 30,
       "arrow"
     ).setRotation(angle).setDepth(7);
     shot.kind = "enemy-arrow";
+    shot.source = archer.frame.name === "goblinBow" ? "goblin arrow" : "skeleton arrow";
     shot.expires = this.playTime + 3000;
     shot.setTint(0xff5353);
-    shot.body.setSize(MAZE.skeletonArrowWidth, MAZE.skeletonArrowHeight);
-    this.physics.velocityFromRotation(angle, MAZE.skeletonArrowSpeed, shot.body.velocity);
+    shot.body.setSize(MAZE.archerArrowWidth, MAZE.archerArrowHeight);
+    this.physics.velocityFromRotation(angle, MAZE.archerArrowSpeed, shot.body.velocity);
   }
 
-  hasArrowLane(skeleton) {
+  hasArrowLane(archer) {
     const { x, y } = this.player;
-    const halfW = MAZE.skeletonArrowWidth / 2, halfH = MAZE.skeletonArrowHeight / 2;
-    const first = this.tileOf(Math.min(skeleton.x, x) - halfW, Math.min(skeleton.y, y) - halfH);
-    const last = this.tileOf(Math.max(skeleton.x, x) + halfW, Math.max(skeleton.y, y) + halfH);
-    const path = new Phaser.Geom.Line(skeleton.x, skeleton.y, x, y);
+    const halfW = MAZE.archerArrowWidth / 2, halfH = MAZE.archerArrowHeight / 2;
+    const first = this.tileOf(Math.min(archer.x, x) - halfW, Math.min(archer.y, y) - halfH);
+    const last = this.tileOf(Math.max(archer.x, x) + halfW, Math.max(archer.y, y) + halfH);
+    const path = new Phaser.Geom.Line(archer.x, archer.y, x, y);
     // Arcade arrows keep an axis-aligned body. Expand each wall by the bolt's half-size.
     const wall = new Phaser.Geom.Rectangle(0, 0, MAZE.tile + 2 * halfW, MAZE.tile + 2 * halfH);
     for (let row = first.row; row <= last.row; row++) {
@@ -821,22 +836,23 @@ class Maze extends Phaser.Scene {
     }
     return true;
   }
-  updateSkeletons() {
+  updateArchers() {
     const tile=this.tileOf(this.player.x,this.player.y);
-    for(const skeleton of this.skeletons.getChildren()) {
-      if(!skeleton.active||this.playTime<skeleton.stunnedUntil)continue;
-      const distance=Phaser.Math.Distance.Between(skeleton.x,skeleton.y,this.player.x,this.player.y);
-      const sees=distance<480&&this.hasArrowLane(skeleton);
-      if(sees&&this.playTime>=skeleton.nextShot-MAZE.skeletonWindup) {
-        skeleton.setVelocity(0);
-        if(this.playTime>=skeleton.nextShot) {
-          this.shootSkeletonArrow(skeleton);
-          skeleton.nextShot=this.playTime+MAZE.skeletonReload;
+    for(const archer of this.archers.getChildren()) {
+      if(!archer.active||this.playTime<archer.stunnedUntil)continue;
+      const distance=Phaser.Math.Distance.Between(archer.x,archer.y,this.player.x,this.player.y);
+      const sees=distance<480&&this.hasArrowLane(archer);
+      if (sees) archer.setFlipX(this.player.x > archer.x);
+      if(sees&&this.playTime>=archer.nextShot-MAZE.archerWindup) {
+        archer.setVelocity(0);
+        if(this.playTime>=archer.nextShot) {
+          this.shootArcherArrow(archer);
+          archer.nextShot=this.playTime+MAZE.archerReload;
         }
       } else {
-        if(!sees)skeleton.nextShot=Math.max(skeleton.nextShot,this.playTime+MAZE.skeletonWindup);
-        if(sees&&distance<230)skeleton.setVelocity(0);
-        else this.steer(skeleton,tile.col,tile.row,MAZE.skeletonSpeed);
+        if(!sees)archer.nextShot=Math.max(archer.nextShot,this.playTime+MAZE.archerWindup);
+        if(sees&&distance<230)archer.setVelocity(0);
+        else this.steer(archer,tile.col,tile.row,MAZE.archerSpeed);
       }
     }
   }
@@ -866,7 +882,7 @@ class Maze extends Phaser.Scene {
     this.respawns=this.respawns.filter(spot=>{
       if(this.playTime<spot.at)return true;
       const p=this.world(spot.col,spot.row);
-      const occupied=[this.player,...this.goblins.getChildren(),...this.skeletons.getChildren(),...this.kings.getChildren()]
+      const occupied=[this.player,...this.goblins.getChildren(),...this.archers.getChildren(),...this.kings.getChildren()]
         .some(a=>a.active&&Phaser.Math.Distance.Between(a.x,a.y,p.x,p.y)<60);
       if(occupied)return true;
       if(!this.chestAt(spot.col,spot.row))this.spawnChest(spot.col,spot.row);
@@ -875,7 +891,7 @@ class Maze extends Phaser.Scene {
   }
   drawBars() {
     this.bars.clear();
-    const targets=[...this.goblins.getChildren(),...this.skeletons.getChildren(),...this.chests.getChildren()];
+    const targets=[...this.goblins.getChildren(),...this.archers.getChildren(),...this.chests.getChildren()];
     for(const target of targets) {
       if(!target.active||target.hp===target.maxHp)continue;
       const y=target.y-24;
@@ -898,8 +914,8 @@ class Maze extends Phaser.Scene {
     if(king&&king.active&&king.state==="recover") {
       this.bars.lineStyle(2,0xecc979,.65).strokeCircle(king.x,king.y,48);
     }
-    for(const s of this.skeletons.getChildren()) {
-      if(s.active&&this.playTime>=s.nextShot-MAZE.skeletonWindup)
+    for(const s of this.archers.getChildren()) {
+      if(s.active&&this.playTime>=s.nextShot-MAZE.archerWindup)
         this.bars.lineStyle(1,0xf07883,.65).strokeCircle(s.x,s.y,23);
     }
     this.effects.clear();
@@ -950,15 +966,15 @@ class Maze extends Phaser.Scene {
       mazeUi["phase-label"].textContent=this.pendingKing?"RITUAL COMPLETES IN":"KING AWAKENS IN";
       mazeUi.awakening.textContent=timeLabel((this.pendingKing?this.pendingKing.at:MAZE.awakenAt)-this.playTime);
       mazeUi.boss.textContent=this.pendingKing?"The King is waking at the altar. Make room."
-        :this.gold>=MAZE.offer?"Return to the altar. E offers 18 gold for a weaker King."
-        :"Break chests. Gather 18 gold. Intercept goblin carriers.";
+        :this.gold>=MAZE.offer?`Return to the altar. E offers ${MAZE.offer} gold for a weaker King.`
+        :`Break chests. Gather ${MAZE.offer} gold. Intercept goblin carriers.`;
     }
     const altar=this.world(this.altarCol,this.altarRow);
     const near=Phaser.Math.Distance.Between(this.player.x,this.player.y,altar.x,altar.y)<95;
     mazeUi.interact.hidden=!this.started||this.ended||this.kingSummoned||!near;
-    if(near)mazeUi.interact.textContent=this.gold<MAZE.offer?"ALTAR · Bring 18 gold to weaken the King"
-      :this.playTime<MAZE.earliestKing?"Altar awakens in "+timeLabel(MAZE.earliestKing-this.playTime)+" · Keep your 18 gold"
-      :"E · OFFER 18 GOLD & CHALLENGE A WEAKER KING";
+    if(near)mazeUi.interact.textContent=this.gold<MAZE.offer?`ALTAR · Bring ${MAZE.offer} gold to weaken the King`
+      :this.playTime<MAZE.earliestKing?"Altar awakens in "+timeLabel(MAZE.earliestKing-this.playTime)+` · Keep your ${MAZE.offer} gold`
+      :`E · OFFER ${MAZE.offer} GOLD & CHALLENGE A WEAKER KING`;
     if(this.playTime>=this.bannerUntil)mazeUi.banner.hidden=true;
   }
   showOverlay(title, copy, button) {
@@ -971,6 +987,7 @@ class Maze extends Phaser.Scene {
   finish(won) {
     if(this.ended)return;
     this.ended=true;this.player.setVelocity(0);this.physics.world.pause();
+    this.kingSpawnSound.pause();
     mazeUi.banner.hidden=true;mazeUi.interact.hidden=true;
     this.refreshHud();
     this.showOverlay(won?"The King has fallen.":"Lost in the gauntlet.",
@@ -992,7 +1009,7 @@ class Maze extends Phaser.Scene {
     if(this.keys.space.isDown||(this.input.activePointer.isDown&&this.input.activePointer.leftButtonDown()))this.attack();
     if(Phaser.Input.Keyboard.JustDown(this.keys.summon))this.tryOffering();
     this.spawnActors();
-    this.updateGoblins();this.updateSkeletons();this.updateKing();
+    this.updateGoblins();this.updateArchers();this.updateKing();
     this.updateProgression();this.updateRespawns();this.expireShots();
     this.refreshIdleMessage();this.drawBars();this.drawMinimap();this.refreshHud();
   }
@@ -1011,9 +1028,9 @@ class Maze extends Phaser.Scene {
     if(this.playTime>=this.nextGoblin&&this.goblins.countActive()<goblinCap) {
       this.spawnGoblin();this.nextGoblin=this.playTime+MAZE.goblinInterval;
     }
-    const skeletonCap=this.kingSummoned?1:this.playTime<42000?1:MAZE.skeletonCap;
-    if(this.playTime>=this.nextSkeleton&&this.skeletons.countActive()<skeletonCap) {
-      this.spawnSkeleton();this.nextSkeleton=this.playTime+MAZE.skeletonInterval;
+    const archerCap=this.kingSummoned?1:this.playTime<42000?1:MAZE.archerCap;
+    if(this.playTime>=this.nextArcher&&this.archers.countActive()<archerCap) {
+      this.spawnArcher();this.nextArcher=this.playTime+MAZE.archerInterval;
     }
   }
   expireShots() {
@@ -1045,9 +1062,9 @@ class Maze extends Phaser.Scene {
     if(!this.started||this.ended||this.pausedGame||this.kingSummoned)return false;
     const p=this.world(this.altarCol,this.altarRow);
     if(Phaser.Math.Distance.Between(this.player.x,this.player.y,p.x,p.y)>95) {
-      this.notice("Offer gold at the central purple altar.");return false;
+      this.notice("Offer gold at the central altar.");return false;
     }
-    if(this.gold<MAZE.offer){this.notice("The offering needs 18 gold. Break chests or intercept carriers.");return false;}
+    if(this.gold<MAZE.offer){this.notice(`The offering needs ${MAZE.offer} gold. Break chests or intercept carriers.`);return false;}
     if(this.playTime<MAZE.earliestKing){this.notice("The altar accepts an offering after 1:00. Keep exploring.");return false;}
     this.gold-=MAZE.offer;this.requestKing("offering");return true;
   }
