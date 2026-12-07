@@ -119,6 +119,8 @@ class Maze extends Phaser.Scene {
       this.input.keyboard.removeAllListeners();
       this.input.removeAllListeners();
     });
+    this.kingSpawnSound = new Audio("assets/message.wav");
+    this.kingSpawnSound.volume = 0.7;
   }
   prepareRun() {
     Object.assign(this, {
@@ -617,6 +619,10 @@ class Maze extends Phaser.Scene {
     // Preserve the original 60 × 60 world-space collision box with the larger source art.
     king.body.setSize(20, 20);
     this.king=king;this.kingSummoned=true;this.pendingKing=null;
+    if (!this.game.registry.get("muted")) {
+      this.kingSpawnSound.currentTime = 0;
+      this.kingSpawnSound.play().catch(() => {});
+    }
     this.banner("THE KING HAS RISEN",reason==="offering"?"Your offering weakened him. Dodge the charge, then strike.":"Dodge the charge. Strike while he recovers.",1600,"BOSS ENCOUNTER");
     this.notice("The King locks his charge direction. Step aside, then attack during recovery.",6500);
     this.tone(65,.35,"sawtooth");
