@@ -3,10 +3,10 @@
 
 const MAZE = {
   tile: 64, speed: 235, goblinSpeed: 115, skeletonSpeed: 82,
-  goal: 10, offer: 18, earliestKing: 60000, awakenAt: 110000,
-  goblinCap: 5, goblinInterval: 6500, goblinChestDamage: 1,
+  goal: 10, offer: 30, earliestKing: 60000, awakenAt: 110000,
+  goblinCap: 5, goblinInterval: 4500, goblinChestDamage: 1,
   goblinChestCooldown: 1100, chestHp: 4, chestRespawn: 26000,
-  skeletonCap: 3, skeletonInterval: 15000, skeletonWindup: 800,
+  skeletonCap: 3, skeletonInterval: 10000, skeletonWindup: 800,
   skeletonArrowWidth: 18, skeletonArrowHeight: 8,
   skeletonReload: 3100, skeletonArrowSpeed: 190, skeletonArrowDamage: 9,
   kingHp: 40, kingDamage: 18, kingSpeed: 340, kingDash: 280,
@@ -124,8 +124,8 @@ class Maze extends Phaser.Scene {
     Object.assign(this, {
       started: false, ended: false, pausedGame: false, health: 100, gold: 0,
       altarGold: 0, kingSummoned: false, aim: -Math.PI / 2, nextAttack: 0,
-      weaponIndex: 0, invulnerableUntil: 0, playTime: 0, nextGoblin: 7000,
-      nextSkeleton: 19000, king: null, pendingKing: null, respawns: [],
+      weaponIndex: 0, invulnerableUntil: 0, playTime: 0, nextGoblin: 3000,
+      nextSkeleton: 5000, king: null, pendingKing: null, respawns: [],
       messageUntil: 0, effectUntil: 0, bannerUntil: 0, kills: 0, chestsOpened: 0,
       intercepted: 0, tutorialCarrier: false, pointerAim: false, ritualWarned: false,
       lastAttack: null, actionCooldown: 340, warningShown: false
@@ -529,6 +529,7 @@ class Maze extends Phaser.Scene {
     this.tone(this.weaponIndex===1?110:240,.065,"triangle");
     if(this.weaponIndex===2) {
       this.gold--;
+      this.floatText(this.player.x,this.player.y-25,"-1 GOLD","#ecc979");
       const shot=this.playerShots.create(this.player.x+Math.cos(this.aim)*24,
         this.player.y+Math.sin(this.aim)*24,"arrow").setDepth(7).setRotation(this.aim);
       shot.kind="player-arrow";shot.damage=w.damage;shot.expires=this.playTime+1700;

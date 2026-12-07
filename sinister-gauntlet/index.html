@@ -20,14 +20,14 @@
 </section>
 <section id="game-wrap" aria-label="Sinister Gauntlet game">
   <div id="game" aria-label="Dungeon maze. WASD or arrows to move; hold left click or Space to attack."></div>
-  <div class="objective"><span class="objective-dot"></span><span id="boss">Break chests. Gather 18 gold to challenge a weaker King.</span></div>
+  <div class="objective"><span class="objective-dot"></span><span id="boss">Break chests. Gather 30 gold to challenge a weaker King.</span></div>
   <div id="boss-health" hidden><div class="boss-heading"><span>THE GOBLIN KING</span><span id="boss-hp"></span></div><div class="meter"><div id="boss-fill"></div></div></div>
   <div id="banner" hidden role="status"><span id="banner-kicker"></span><strong id="banner-title"></strong><span id="banner-copy"></span></div>
   <div id="interact" hidden></div>
   <div id="overlay"><div id="panel">
     <span class="eyebrow">THE ALTAR RUN</span>
     <h2 id="overlay-title">Loot the maze.<br>Deny the ritual.</h2>
-    <div id="overlay-copy"><p>Break chests. Bring <strong>18 gold</strong> to the central altar to challenge a weaker King.</p><p>Goblins steal treasure for their King.<br><strong>Intercept the gold carriers.</strong></p><p class="intro-hint">The King wakes at 1:50. A full ritual can wake him sooner.</p></div>
+    <div id="overlay-copy"><p>Break chests. Bring <strong>30 gold</strong> to the central altar to challenge a weaker King.</p><p>Goblins steal treasure for their King.<br><strong>Intercept the gold carriers.</strong></p><p class="intro-hint">The King wakes at 1:50. A full ritual can wake him sooner.</p></div>
     <div class="start-controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>HOLD CLICK</kbd> Aim &amp; attack</span><span><kbd>1 2 3</kbd> Weapons</span></div>
     <button id="play" class="primary" type="button">Enter the maze</button>
     <p class="panel-foot">A three-minute dungeon run · Headphones optional</p>
@@ -36,9 +36,21 @@
 </section>
 <footer class="loadout">
   <div class="weapon-slots" role="group" aria-label="Choose weapon">
-    <button class="weapon selected" data-weapon="0" type="button" aria-pressed="true"><kbd>1</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 23 27 4l1 8-13 14M7 19l11 10M5 29l7-7"/></svg><span><strong>Sword</strong><small>Quick sweep · free</small></span></button>
-    <button class="weapon" data-weapon="1" type="button" aria-pressed="false"><kbd>2</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m7 29 17-23M17 6c9-5 15 5 10 11l-6-2-4-9Z"/></svg><span><strong>Axe</strong><small>Wide cleave · free</small></span></button>
-    <button class="weapon" data-weapon="2" type="button" aria-pressed="false"><kbd>3</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3c24 4 24 22 0 26L8 3ZM5 16h23m-5-4 5 4-5 4"/></svg><span><strong>Gold bow</strong><small>Long range · 1 gold</small></span></button>
+    <button class="weapon selected" data-weapon="0" type="button" aria-pressed="true">
+      <kbd>1</kbd>
+      <span class="weapon-icon sword-icon" aria-hidden="true"></span>
+      <span><strong>Sword</strong><small>Quick sweep · free</small></span>
+    </button>
+    <button class="weapon" data-weapon="1" type="button" aria-pressed="false">
+      <kbd>2</kbd>
+      <span class="weapon-icon axe-icon" aria-hidden="true"></span>
+      <span><strong>Axe</strong><small>Wide cleave · free</small></span>
+    </button>
+    <button class="weapon" data-weapon="2" type="button" aria-pressed="false">
+      <kbd>3</kbd>
+      <span class="weapon-icon bow-icon" aria-hidden="true"></span>
+      <span><strong>Gold bow</strong><small>Long range · 1 gold</small></span>
+    </button>
   </div>
   <div class="ready"><span id="weapon">SWORD READY</span><div class="meter"><div id="cooldown-fill"></div></div></div>
   <div class="control-note"><span><kbd>E</kbd> Offer at altar</span><span><kbd>SPACE</kbd> Attack in facing direction</span></div>
